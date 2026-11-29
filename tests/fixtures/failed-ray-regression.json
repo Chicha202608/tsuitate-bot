@@ -1,0 +1,233 @@
+[
+  {
+    "name": "original-game-4-trial-57",
+    "attempts": [
+      {
+        "usi": "6i7h",
+        "accepted": true
+      },
+      {
+        "usi": "3a3b",
+        "accepted": true
+      },
+      {
+        "usi": "7g7f",
+        "accepted": true
+      },
+      {
+        "usi": "2b3a",
+        "accepted": true
+      },
+      {
+        "usi": "7h7g",
+        "accepted": true
+      },
+      {
+        "usi": "5a6b",
+        "accepted": true
+      },
+      {
+        "usi": "7i7h",
+        "accepted": true
+      },
+      {
+        "usi": "5c5d",
+        "accepted": true
+      },
+      {
+        "usi": "2h6h",
+        "accepted": true
+      },
+      {
+        "usi": "8c8d",
+        "accepted": true
+      },
+      {
+        "usi": "3i3h",
+        "accepted": true
+      },
+      {
+        "usi": "8d8e",
+        "accepted": true
+      },
+      {
+        "usi": "4i5h",
+        "accepted": true
+      },
+      {
+        "usi": "8e8f",
+        "accepted": true
+      },
+      {
+        "usi": "5i6i",
+        "accepted": true
+      },
+      {
+        "usi": "5d5e",
+        "accepted": true
+      },
+      {
+        "usi": "6g6f",
+        "accepted": true
+      },
+      {
+        "usi": "5e5f",
+        "accepted": true
+      },
+      {
+        "usi": "5h6g",
+        "accepted": true
+      },
+      {
+        "usi": "5f5g+",
+        "accepted": true
+      },
+      {
+        "usi": "8h7i",
+        "accepted": true
+      },
+      {
+        "usi": "P*5h",
+        "accepted": true
+      },
+      {
+        "usi": "6g5g",
+        "accepted": true
+      },
+      {
+        "usi": "8f8g+",
+        "accepted": true
+      },
+      {
+        "usi": "7g8g",
+        "accepted": true
+      },
+      {
+        "usi": "8b8g+",
+        "accepted": true
+      },
+      {
+        "usi": "7h8g",
+        "accepted": true
+      },
+      {
+        "usi": "P*8e",
+        "accepted": true
+      },
+      {
+        "usi": "P*8f",
+        "accepted": true
+      },
+      {
+        "usi": "8e8f",
+        "accepted": true
+      },
+      {
+        "usi": "8g8f",
+        "accepted": true
+      },
+      {
+        "usi": "P*8e",
+        "accepted": true
+      },
+      {
+        "usi": "8f7e",
+        "accepted": true
+      },
+      {
+        "usi": "8e8f",
+        "accepted": true
+      },
+      {
+        "usi": "P*8b",
+        "accepted": true
+      },
+      {
+        "usi": "8f8g+",
+        "accepted": true
+      },
+      {
+        "usi": "8b8a+",
+        "accepted": true
+      },
+      {
+        "usi": "5h5i+",
+        "accepted": true
+      },
+      {
+        "usi": "6i5i",
+        "accepted": true
+      },
+      {
+        "usi": "8g7g",
+        "accepted": true
+      },
+      {
+        "usi": "5i4h",
+        "accepted": true
+      },
+      {
+        "usi": "3a6d",
+        "accepted": true
+      },
+      {
+        "usi": "8a7a",
+        "accepted": true
+      },
+      {
+        "usi": "6a7a",
+        "accepted": true
+      },
+      {
+        "usi": "5g5f",
+        "accepted": true
+      },
+      {
+        "usi": "P*5f",
+        "accepted": false
+      },
+      {
+        "usi": "P*5e",
+        "accepted": true
+      },
+      {
+        "usi": "5f5e",
+        "accepted": true
+      },
+      {
+        "usi": "6d5e",
+        "accepted": true
+      },
+      {
+        "usi": "P*5f",
+        "accepted": true
+      },
+      {
+        "usi": "5e4f",
+        "accepted": true
+      },
+      {
+        "usi": "5f5e",
+        "accepted": true
+      },
+      {
+        "usi": "7g6h",
+        "accepted": true
+      },
+      {
+        "usi": "7i6h",
+        "accepted": true
+      },
+      {
+        "usi": "R*7h",
+        "accepted": true
+      },
+      {
+        "usi": "6h4f",
+        "accepted": false
+      }
+    ],
+    "target": "6h3e",
+    "expected_legal": false
+  }
+]

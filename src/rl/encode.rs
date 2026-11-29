@@ -169,8 +169,34 @@ pub const NUM_PLANES_V6: usize = E_EXPOSED + 2;
 pub(crate) const E_RAY_HIT: usize = NUM_PLANES_V6; // 8: 飛び駒の線の先の確定駒（方向ごと、移動元のマスに距離）
 /// エンコーダ v7 のプレーン数（v6 + 飛び駒の線の先の確定駒 8枚）
 pub const NUM_PLANES_V7: usize = E_RAY_HIT + 8;
+// エンコーダ v8（2026-11-30）。v7 の後ろに「歩以外の打ちの反則」を1組（今の手番, 過去の手番）。v1 の反則の組は打ち先を
+// 駒種7つに分けて持つが、歩以外の打ちが反則になる原因は駒種によらない: 打ち先に相手の駒がいる（駒種によらず反則）か、
+// 王手中に王手を防いでいない（合駒になるかはマスだけで決まる。打った駒で王手駒は取れない）かのどちらかで、二歩・行き所の
+// ない駒は自駒だけで分かるので候補手に入らない（`board::drop_targets`）。駒種が意味を持つのは打ち歩詰めのある歩だけ。
+// 行動マスクも歩以外の打ちの反則を駒種によらず「打ち先に相手の駒がいる」として扱っている（`action` の `occupied`）。
+// そこで歩以外の6駒種を1枚にまとめた（値はどれかの駒種のプレーンの最大 = 同じマスなら同じ値）。歩の打ち先は v1 の
+// `F_DROP`（歩 = 0番目）のまま使う。組の扱いは v3〜v7 と同じ（tsuitate-nn の `--drop-foul-planes`）で、この組を使う
+// ネットは v1 の歩以外の打ち先の 12枚（`DROP_ROLE_PLANES`）を読まない（v6 の締めた相手玉の候補が 89番を読まなくするのと
+// 同じ。観測の並びは変えないので、v1 の駒種別のプレーンを読むネットは同じ観測を読める）
+pub(crate) const E_DROP_FOUL: usize = NUM_PLANES_V7; // 2: 歩以外の打ちの反則の打ち先（今の手番 = 1, 過去の手番 = 鮮度）
+pub(crate) const DF_NOW: usize = 0;
+pub(crate) const DF_PAST: usize = 1;
+/// エンコーダ v8 のプレーン数（v7 + 歩以外の打ちの反則 2枚）
+pub const NUM_PLANES_V8: usize = E_DROP_FOUL + 2;
+/// `drop_fouls` を使うネットが読まない v1 のプレーン（歩以外の打ち先 6駒種。[今の手番, 過去の手番]）。
+/// tsuitate-nn の `model.DROPPABLE_PLANES` の `drop_roles` / `past_drop_roles` と同じ
+pub const DROP_ROLE_PLANES: [[usize; 6]; 2] = {
+    let mut out = [[0; 6]; 2];
+    let mut i = 0;
+    while i < 6 {
+        out[0][i] = P_FOUL + F_DROP + 1 + i;
+        out[1][i] = P_PAST_FOUL + F_DROP + 1 + i;
+        i += 1;
+    }
+    out
+};
 /// v3 以降で足したプレーンの組（名前, 先頭のプレーン, 枚数）。tsuitate-nn の `model.EXTRA_PLANES` と同じ
-pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 15] = [
+pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 16] = [
     ("opp_hand", E_HAND, 7),
     ("opp_fouls", E_FOUL, 3),
     ("king_fouls", E_KING_FOUL, 1),
@@ -186,17 +212,28 @@ pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 15] = [
     ("opp_counts", E_OPP_COUNT, 4),
     ("exposed", E_EXPOSED, 2),
     ("ray_hits", E_RAY_HIT, 8),
+    ("drop_fouls", E_DROP_FOUL, 2),
 ];
 
 /// プレーン数 → 観測の長さ。対応するエンコーダが無いプレーン数は None
 pub fn obs_len(planes: usize) -> Option<usize> {
-    [NUM_PLANES, NUM_PLANES_DEDUCED, NUM_PLANES_V3, NUM_PLANES_V4, NUM_PLANES_V5, NUM_PLANES_V6, NUM_PLANES_V7]
-        .contains(&planes)
+    [
+        NUM_PLANES,
+        NUM_PLANES_DEDUCED,
+        NUM_PLANES_V3,
+        NUM_PLANES_V4,
+        NUM_PLANES_V5,
+        NUM_PLANES_V6,
+        NUM_PLANES_V7,
+        NUM_PLANES_V8,
+    ]
+    .contains(&planes)
         .then_some(planes * 81)
 }
 
-/// 反則1件を1組のプレーンへ書く（`base` は `P_FOUL` か `P_PAST_FOUL`）
-fn put_foul(p: &mut Planes, base: usize, usi: &str, v: f32) {
+/// 反則1件を1組のプレーンへ書く（`base` は `P_FOUL` か `P_PAST_FOUL`）。`merged` は v8 の歩以外の打ちの反則の
+/// プレーン（`E_DROP_FOUL + DF_NOW` か `+ DF_PAST`。v7 以前の観測では None）
+fn put_foul(p: &mut Planes, base: usize, merged: Option<usize>, usi: &str, v: f32) {
     match parse_usi(usi) {
         Some(ShogiMove::Board { from, to, promote }) => {
             p.max(base + F_FROM, from, v);
@@ -208,6 +245,9 @@ fn put_foul(p: &mut Planes, base: usize, usi: &str, v: f32) {
         Some(ShogiMove::Drop { role, to }) => {
             if let Some(i) = hand_index(role) {
                 p.max(base + F_DROP + i, to, v);
+                if let (Some(m), true) = (merged, role != Role::Pawn) {
+                    p.max(m, to, v);
+                }
             }
         }
         None => {}
@@ -360,7 +400,8 @@ const LINE_DIRS: [(i8, i8); 8] = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1
 /// （v2 の後ろに相手の持ち駒の上界と相手の反則の時系列）、`NUM_PLANES_V4 * 81` は v4（v3 の後ろに玉の移動で反則したマス）、
 /// `NUM_PLANES_V5 * 81` は v5（v4 の後ろに取った駒・取られた駒の一覧）、`NUM_PLANES_V6 * 81` は v6
 /// （v5 の後ろに、締めた相手玉の候補・王手からの手数・逃げた王手駒の候補・自駒の利き・自玉の筋・相手の手数の合計・
-/// 相手に位置が伝わっている自駒）、`NUM_PLANES_V7 * 81` は v7（v6 の後ろに飛び駒の線の先の確定駒）
+/// 相手に位置が伝わっている自駒）、`NUM_PLANES_V7 * 81` は v7（v6 の後ろに飛び駒の線の先の確定駒）、
+/// `NUM_PLANES_V8 * 81` は v8（v7 の後ろに歩以外の打ちの反則）
 pub fn encode_into(
     view: &PlayerView,
     log: &ObservationLog,
@@ -388,7 +429,8 @@ pub fn encode_into_cached(
     let v4 = out.len() >= NUM_PLANES_V4 * 81;
     let v5 = out.len() >= NUM_PLANES_V5 * 81;
     let v6 = out.len() >= NUM_PLANES_V6 * 81;
-    let v7 = out.len() == NUM_PLANES_V7 * 81;
+    let v7 = out.len() >= NUM_PLANES_V7 * 81;
+    let v8 = out.len() == NUM_PLANES_V8 * 81;
     out.fill(0.0);
     let occupied = if out.len() > OBS_LEN {
         encode_deduced(view, log, foul_tried, out, cache)
@@ -555,7 +597,7 @@ pub fn encode_into_cached(
                 // 今の手番の反則は下で foul_tried から載せる（反則は手番を変えないので
                 // move_number が今と同じものが今の手番）
                 if *move_number != now {
-                    put_foul(&mut p, P_PAST_FOUL, usi, fresh(*move_number));
+                    put_foul(&mut p, P_PAST_FOUL, v8.then_some(E_DROP_FOUL + DF_PAST), usi, fresh(*move_number));
                 }
             }
             Observation::Check { in_check } => {
@@ -635,7 +677,7 @@ pub fn encode_into_cached(
 
     // 今の手番の反則試行
     for usi in foul_tried {
-        put_foul(&mut p, P_FOUL, usi, 1.0);
+        put_foul(&mut p, P_FOUL, v8.then_some(E_DROP_FOUL + DF_NOW), usi, 1.0);
     }
 
     // 初期配置から動いていない自駒（今もそこに自駒がいるものだけ）
@@ -901,7 +943,7 @@ pub fn encode(view: &PlayerView, log: &ObservationLog, foul_tried: &HashSet<Stri
 }
 
 /// プレーン数 `planes`（`NUM_PLANES` / `NUM_PLANES_DEDUCED` / `NUM_PLANES_V3` / `NUM_PLANES_V4` / `NUM_PLANES_V5` /
-/// `NUM_PLANES_V6` / `NUM_PLANES_V7`）の観測。
+/// `NUM_PLANES_V6` / `NUM_PLANES_V7` / `NUM_PLANES_V8`）の観測。
 /// 重みのヘッダのプレーン数を渡す
 pub fn encode_planes(
     planes: usize,
@@ -1031,6 +1073,16 @@ mod tests {
         assert_eq!(plane(&now, P_FOUL + F_DROP + 5)[sq41], 1.0, "角の打ち反則");
         assert_eq!(plane(&now, P_FOUL + F_PROMO_TO)[sq23], 1.0, "成りの反則");
         assert_eq!(plane(&now, P_PAST_FOUL + F_DROP + 5)[sq41], 0.0);
+        let v8_of = |r: &Referee| {
+            encode_planes(NUM_PLANES_V8, &r.view(Color::Sente, [0, 0], 0), r.log(Color::Sente), r.foul_tried(Color::Sente))
+        };
+        let now8 = v8_of(&referee);
+        assert_eq!(plane(&now8, E_DROP_FOUL + DF_NOW)[sq41], 1.0, "まとめた打ちの反則（今の手番）");
+        assert_eq!(
+            plane(&now8, E_DROP_FOUL + DF_NOW).iter().filter(|&&v| v > 0.0).count(),
+            1,
+            "成り・盤上の反則は載らない"
+        );
 
         assert!(matches!(referee.step("6i7h", 0), StepResult::Accepted));
         assert!(matches!(referee.step("4a4b", 0), StepResult::Accepted));
@@ -1045,6 +1097,10 @@ mod tests {
             0.0,
             "歩の打ち反則とは区別される"
         );
+        let later8 = v8_of(&referee);
+        assert!(plane(&later8, E_DROP_FOUL + DF_PAST)[sq41] > 0.8, "まとめた打ちの反則が過去へ移る");
+        assert_eq!(plane(&later8, E_DROP_FOUL + DF_PAST).iter().filter(|&&v| v > 0.0).count(), 1);
+        assert!(plane(&later8, E_DROP_FOUL + DF_NOW).iter().all(|&v| v == 0.0));
     }
 
     #[test]
@@ -1593,6 +1649,81 @@ mod tests {
         }
         println!("{n} 観測: 距離ごとの印 {:?} / うち真の盤で取れた {:?}", &hits[1..], &legal[1..]);
         assert!(hits[1] > 0 && hits[2..].iter().sum::<u32>() > 0, "v7 の検査が空振りしている");
+    }
+
+    /// v8: 歩以外の打ちの反則。v8 の前半は v7 と同じで、足した 2枚は v1 の反則の組の歩以外の打ち先 6駒種
+    /// （`DROP_ROLE_PLANES`）のマスごとの最大。あわせて「駒種は要らない」の前提を真の盤で確かめる: 歩以外の駒を打って
+    /// 反則になったマスには、行き所のある他の歩以外の駒種を打っても必ず反則になる（原因は打ち先の占有か、王手を防いで
+    /// いないかで、どちらもマスだけで決まる）。歩は打ち歩詰めがあるので、空いたマスでも反則になりうる
+    #[test]
+    fn v8の歩以外の打ちの反則は駒種をまとめても情報を失わない() {
+        let mut rng = StdRng::seed_from_u64(23);
+        let (mut v7, mut v8) = (vec![0.0; NUM_PLANES_V7 * 81], vec![0.0; NUM_PLANES_V8 * 81]);
+        // 歩以外の打ちの反則の数・他の駒種でも反則と確かめた (駒種, マス) の数・歩の打ちの反則のうち空いたマスだったもの
+        let (mut fouls, mut checked, mut pawn_empty) = (0u32, 0u32, 0u32);
+        let mut marks = [0u32; 2];
+        for game in 0..30 {
+            let mut referee = Referee::new();
+            let mut caches: [[DeducedCache; 2]; 2] = Default::default();
+            loop {
+                let side = referee.to_move();
+                for s in [Color::Sente, Color::Gote] {
+                    let view = referee.view(s, [0, 0], game);
+                    let (log, tried) = (referee.log(s), referee.foul_tried(s));
+                    let [c7, c8] = &mut caches[(s == Color::Gote) as usize];
+                    encode_into_cached(&view, log, tried, &mut v7, c7);
+                    encode_into_cached(&view, log, tried, &mut v8, c8);
+                    assert_eq!(&v8[..NUM_PLANES_V7 * 81], &v7[..], "v8 の前半は v7 と同じ");
+                    for (k, roles) in DROP_ROLE_PLANES.iter().enumerate() {
+                        for sq in 0..81 {
+                            let want = roles.iter().map(|&r| v8[r * 81 + sq]).fold(0.0f32, f32::max);
+                            assert_eq!(v8[(E_DROP_FOUL + k) * 81 + sq], want, "game {game} {s:?}: 組 {k} のマス {sq}");
+                            marks[k] += (want > 0.0) as u32;
+                        }
+                    }
+                }
+                let view = referee.view(side, [0, 0], game);
+                let mask = crate::rl::action::legal_mask_with_version(
+                    &view, referee.log(side), referee.foul_tried(side), 3,
+                );
+                let actions: Vec<usize> = (0..NUM_ACTIONS).filter(|&a| mask[a]).collect();
+                if actions.is_empty() {
+                    break;
+                }
+                let usi = decode_usi(actions[rng.random_range(0..actions.len())], side).unwrap();
+                let before = referee.position().clone();
+                match referee.step(&usi, 0) {
+                    StepResult::Foul => {
+                        let Some(ShogiMove::Drop { role, to }) = parse_usi(&usi) else { continue };
+                        if role == Role::Pawn {
+                            pawn_empty += before.piece_at(to).is_none() as u32;
+                            continue;
+                        }
+                        fouls += 1;
+                        for other in HAND_ROLES.into_iter().filter(|&r| r != Role::Pawn && r != role) {
+                            if crate::board::dead_end_rank(other, to.rank, side) {
+                                continue;
+                            }
+                            let mut pos = before.clone();
+                            pos.set_hand(side, other, pos.hand_count(side, other).max(1));
+                            assert!(
+                                !pos.is_legal(&ShogiMove::Drop { role: other, to }),
+                                "game {game}: {usi} は反則なのに {other:?} なら打てる"
+                            );
+                            checked += 1;
+                        }
+                    }
+                    StepResult::Ended { .. } => break,
+                    _ => {}
+                }
+            }
+        }
+        println!(
+            "歩以外の打ちの反則 {fouls} 回（他の駒種 {checked} 通りも反則）・歩の打ちの反則で空いたマス {pawn_empty} 回 / \
+             印のあるマス 今の手番 {} ・過去 {}",
+            marks[0], marks[1]
+        );
+        assert!(fouls > 0 && checked > 0 && marks.iter().all(|&m| m > 0), "v8 の検査が空振りしている");
     }
 
     /// 履歴が欠けたログ（再起動後の復帰対局の空ログ・途中の相手の手の取りこぼし）では、締めた相手玉の候補は

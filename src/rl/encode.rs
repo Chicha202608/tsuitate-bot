@@ -181,8 +181,13 @@ pub const NUM_PLANES_V7: usize = E_RAY_HIT + 8;
 pub(crate) const E_DROP_FOUL: usize = NUM_PLANES_V7; // 2: 歩以外の打ちの反則の打ち先（今の手番 = 1, 過去の手番 = 鮮度）
 pub(crate) const DF_NOW: usize = 0;
 pub(crate) const DF_PAST: usize = 1;
-/// エンコーダ v8 のプレーン数（v7 + 歩以外の打ちの反則 2枚）
-pub const NUM_PLANES_V8: usize = E_DROP_FOUL + 2;
+// v8 のもう1組: 締めた相手玉の候補に規則 4（今の手番の反則で相手の駒がいると確定したマスから、直前の相手の1手を
+// 計算し直す。`KingCandidatesTight::latest`、PR #186）を足した版。v6 の `king_tight`（124番）は学習済みのネットが
+// 規則 1〜3 で読んでいるので変えず、別の1枚に置く。この組を使うネットは 124番と元の候補の 89番を読まない
+// （tsuitate-nn の `--king-tight4-planes`）。履歴が欠けたときに上界へ戻すのは 124番と同じ
+pub(crate) const E_KING_TIGHT4: usize = E_DROP_FOUL + 2; // 1: 相手玉がいうるマス（締めた版の規則 4 込み）
+/// エンコーダ v8 のプレーン数（v7 + 歩以外の打ちの反則 2枚 + 締めた相手玉の候補の規則 4 込み 1枚）
+pub const NUM_PLANES_V8: usize = E_KING_TIGHT4 + 1;
 /// `drop_fouls` を使うネットが読まない v1 のプレーン（歩以外の打ち先 6駒種。[今の手番, 過去の手番]）。
 /// tsuitate-nn の `model.DROPPABLE_PLANES` の `drop_roles` / `past_drop_roles` と同じ
 pub const DROP_ROLE_PLANES: [[usize; 6]; 2] = {
@@ -196,7 +201,7 @@ pub const DROP_ROLE_PLANES: [[usize; 6]; 2] = {
     out
 };
 /// v3 以降で足したプレーンの組（名前, 先頭のプレーン, 枚数）。tsuitate-nn の `model.EXTRA_PLANES` と同じ
-pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 16] = [
+pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 17] = [
     ("opp_hand", E_HAND, 7),
     ("opp_fouls", E_FOUL, 3),
     ("king_fouls", E_KING_FOUL, 1),
@@ -213,6 +218,7 @@ pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 16] = [
     ("exposed", E_EXPOSED, 2),
     ("ray_hits", E_RAY_HIT, 8),
     ("drop_fouls", E_DROP_FOUL, 2),
+    ("king_tight4", E_KING_TIGHT4, 1),
 ];
 
 /// プレーン数 → 観測の長さ。対応するエンコーダが無いプレーン数は None
@@ -347,6 +353,8 @@ pub struct DeducedCache {
     state: Option<(Color, KingCandidates, ImmobilePawns)>,
     /// 締めた相手玉の候補（v6 の観測を書くときだけ作る。`state` を作り直すときに一緒に捨てる）
     tight: Option<KingCandidatesTight>,
+    /// 同じく規則 4 込み（v8 の観測を書くときだけ作る）
+    tight4: Option<KingCandidatesTight>,
 }
 
 impl DeducedCache {
@@ -359,6 +367,7 @@ impl DeducedCache {
         if stale {
             self.state = Some((color, KingCandidates::new(color), ImmobilePawns::new(color)));
             self.tight = None;
+            self.tight4 = None;
         }
         let (_, king, pawns) = self.state.as_mut().expect("作った");
         king.advance(log);
@@ -370,6 +379,14 @@ impl DeducedCache {
     pub(crate) fn tight_candidates(&mut self, color: Color, log: &ObservationLog) -> std::collections::BTreeSet<Coord> {
         let locked = self.advance(color, log).1.result();
         let tight = self.tight.get_or_insert_with(|| KingCandidatesTight::new(color));
+        tight.advance(log);
+        tight.candidates(log, &locked)
+    }
+
+    /// `tight_candidates` の規則 4 込み（`KingCandidatesTight::latest`。v8 の `E_KING_TIGHT4`）
+    pub(crate) fn tight4_candidates(&mut self, color: Color, log: &ObservationLog) -> std::collections::BTreeSet<Coord> {
+        let locked = self.advance(color, log).1.result();
+        let tight = self.tight4.get_or_insert_with(|| KingCandidatesTight::latest(color));
         tight.advance(log);
         tight.candidates(log, &locked)
     }
@@ -401,7 +418,7 @@ const LINE_DIRS: [(i8, i8); 8] = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1
 /// `NUM_PLANES_V5 * 81` は v5（v4 の後ろに取った駒・取られた駒の一覧）、`NUM_PLANES_V6 * 81` は v6
 /// （v5 の後ろに、締めた相手玉の候補・王手からの手数・逃げた王手駒の候補・自駒の利き・自玉の筋・相手の手数の合計・
 /// 相手に位置が伝わっている自駒）、`NUM_PLANES_V7 * 81` は v7（v6 の後ろに飛び駒の線の先の確定駒）、
-/// `NUM_PLANES_V8 * 81` は v8（v7 の後ろに歩以外の打ちの反則）
+/// `NUM_PLANES_V8 * 81` は v8（v7 の後ろに歩以外の打ちの反則・締めた相手玉の候補の規則 4 込み）
 pub fn encode_into(
     view: &PlayerView,
     log: &ObservationLog,
@@ -763,16 +780,24 @@ pub fn encode_into_cached(
         // （再起動後の復帰対局・途中の取りこぼし）からは真の玉を落としうる。自駒の配置が追えていても、相手の
         // 駒を取らない手の欠けは分からないので、受理手の手数が欠けずに今の手数まで並んでいることも確かめる。
         // どちらかが崩れていたら上界（自駒のいないマス全部）を書く
+        let tight_planes: &[usize] = if v8 { &[E_KING_TIGHT, E_KING_TIGHT4] } else { &[E_KING_TIGHT] };
         if !history_broken && moves_contiguous(log, now) {
             for c in cache.tight_candidates(color, log) {
                 p.set(E_KING_TIGHT, c, 1.0);
+            }
+            if v8 {
+                for c in cache.tight4_candidates(color, log) {
+                    p.set(E_KING_TIGHT4, c, 1.0);
+                }
             }
         } else {
             for file in 1..=9 {
                 for rank in 1..=9 {
                     let c = Coord { file, rank };
                     if board.piece_at(c).is_none() {
-                        p.set(E_KING_TIGHT, c, 1.0);
+                        for &k in tight_planes {
+                            p.set(k, c, 1.0);
+                        }
                     }
                 }
             }
@@ -1656,12 +1681,13 @@ mod tests {
     /// 反則になったマスには、行き所のある他の歩以外の駒種を打っても必ず反則になる（原因は打ち先の占有か、王手を防いで
     /// いないかで、どちらもマスだけで決まる）。歩は打ち歩詰めがあるので、空いたマスでも反則になりうる
     #[test]
-    fn v8の歩以外の打ちの反則は駒種をまとめても情報を失わない() {
+    fn v8の歩以外の打ちの反則は駒種をまとめても情報を失わない_規則4の候補は真の玉を含む() {
         let mut rng = StdRng::seed_from_u64(23);
         let (mut v7, mut v8) = (vec![0.0; NUM_PLANES_V7 * 81], vec![0.0; NUM_PLANES_V8 * 81]);
         // 歩以外の打ちの反則の数・他の駒種でも反則と確かめた (駒種, マス) の数・歩の打ちの反則のうち空いたマスだったもの
         let (mut fouls, mut checked, mut pawn_empty) = (0u32, 0u32, 0u32);
         let mut marks = [0u32; 2];
+        let mut narrower = 0u32;
         for game in 0..30 {
             let mut referee = Referee::new();
             let mut caches: [[DeducedCache; 2]; 2] = Default::default();
@@ -1674,6 +1700,14 @@ mod tests {
                     encode_into_cached(&view, log, tried, &mut v7, c7);
                     encode_into_cached(&view, log, tried, &mut v8, c8);
                     assert_eq!(&v8[..NUM_PLANES_V7 * 81], &v7[..], "v8 の前半は v7 と同じ");
+                    // 規則 4 込みの候補は、規則 1〜3 の候補（124番）の中にあり、真の相手玉を含む
+                    let opp_king = referee.position().king_square(s.other()).unwrap();
+                    let tight4 = |c: Coord| v8[E_KING_TIGHT4 * 81 + square_index(normalize(c, s))];
+                    assert_eq!(tight4(opp_king), 1.0, "game {game} {s:?}: 規則 4 込みの候補に真の相手玉が無い");
+                    for sq in 0..81 {
+                        assert!(v8[E_KING_TIGHT4 * 81 + sq] <= v8[E_KING_TIGHT * 81 + sq], "game {game} {s:?}: 124番の外");
+                        narrower += (v8[E_KING_TIGHT4 * 81 + sq] < v8[E_KING_TIGHT * 81 + sq]) as u32;
+                    }
                     for (k, roles) in DROP_ROLE_PLANES.iter().enumerate() {
                         for sq in 0..81 {
                             let want = roles.iter().map(|&r| v8[r * 81 + sq]).fold(0.0f32, f32::max);
@@ -1720,7 +1754,7 @@ mod tests {
         }
         println!(
             "歩以外の打ちの反則 {fouls} 回（他の駒種 {checked} 通りも反則）・歩の打ちの反則で空いたマス {pawn_empty} 回 / \
-             印のあるマス 今の手番 {} ・過去 {}",
+             印のあるマス 今の手番 {} ・過去 {} / 規則 4 で候補から外れたマス {narrower}",
             marks[0], marks[1]
         );
         assert!(fouls > 0 && checked > 0 && marks.iter().all(|&m| m > 0), "v8 の検査が空振りしている");
@@ -1771,6 +1805,8 @@ mod tests {
             let t = tight_of(&log);
             assert_eq!(at_king(&t), 1.0, "{name}: 真の相手玉が候補に無い");
             assert_eq!(t, upper, "{name}: 上界へ戻る");
+            let v8 = encode_planes(NUM_PLANES_V8, &view, &log, &HashSet::new());
+            assert_eq!(plane(&v8, E_KING_TIGHT4), &upper[..], "{name}: 規則 4 込みの候補も上界へ戻る");
         }
         // 受理手の手数を適用前の値（初手が 1。〜2026-11-24 の webhook のセッションの規約）で付けたログは、欠けていない:
         // 締めた候補は審判の規約のログと同じ。途中が欠ければ、この規約でも上界へ戻る

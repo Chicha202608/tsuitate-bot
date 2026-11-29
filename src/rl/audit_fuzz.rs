@@ -5,7 +5,7 @@
 //! 方策どうしの対局に、確率 ε でランダムな手（旧マスクの候補から）を混ぜて、王手・駒取り・打ち・成りが実戦の頻度で
 //! 出る局面を作る。
 //!
-//! - `実戦に近い対局で入力とマスクが真の盤面と矛盾しない`: マスク v2〜v6 が真の合法手を落とさない・確定事実と
+//! - `実戦に近い対局で入力とマスクが真の盤面と矛盾しない`: マスク v2〜v7 が真の合法手を落とさない・確定事実と
 //!   相手玉の候補と持ち駒の上界が真の盤面と矛盾しない（矛盾があれば落ちる）
 //! - `履歴が欠けたログでの入力とマスク`: 再起動後の復帰・再接続での取りこぼしに当たるログを渡したときの誤りの割合
 //! - `履歴を失った側の勝率`: 片方だけ途中でログを失う対局での勝率
@@ -41,10 +41,10 @@ struct Tally {
     decisions: u64,
     in_check: u64,
     /// マスクの版ごと: [真の合法手を落とした件数, 落とした決定点]
-    dropped: [[u64; 2]; 7],
+    dropped: [[u64; 2]; 8],
     /// マスクの版ごと: 候補のうち反則の手・うちマスクが落とした手（王手中 / 王手でない）
     illegal: [[u64; 2]; 2],
-    removed: [[[u64; 2]; 2]; 7],
+    removed: [[[u64; 2]; 2]; 8],
     /// 確定事実の矛盾
     bad_occ: u64,
     bad_block: u64,
@@ -69,7 +69,7 @@ impl Tally {
         self.games += o.games;
         self.decisions += o.decisions;
         self.in_check += o.in_check;
-        for v in 0..7 {
+        for v in 0..8 {
             for k in 0..2 {
                 self.dropped[v][k] += o.dropped[v][k];
                 for c in 0..2 {
@@ -146,7 +146,7 @@ fn play_games(seed: u64, games: u64, eps: f64, players: &[String]) -> Tally {
             let n_illegal = (0..NUM_ACTIONS).filter(|&a| basic[a] && !legal.contains(&a)).count() as u64;
             t.illegal[ck][0] += n_illegal;
             t.illegal[ck][1] += (0..NUM_ACTIONS).filter(|&a| basic[a]).count() as u64;
-            for v in 2..=6u32 {
+            for v in 2..=7u32 {
                 let mask = legal_mask_with_version(&view, log, tried, v);
                 let lost: Vec<usize> = legal
                     .iter()
@@ -294,7 +294,7 @@ fn 実戦に近い対局で入力とマスクが真の盤面と矛盾しない()
         "候補のうち反則の手: 王手でない {} / {}、王手中 {} / {}",
         t.illegal[0][0], t.illegal[0][1], t.illegal[1][0], t.illegal[1][1]
     );
-    for v in 2..=6 {
+    for v in 2..=7 {
         println!(
             "マスク v{v}: 真の合法手を落とした {} 件（{} 決定点）/ 落とした候補 王手でない {}・王手中 {}",
             t.dropped[v][0], t.dropped[v][1], t.removed[v][0][0], t.removed[v][1][0]

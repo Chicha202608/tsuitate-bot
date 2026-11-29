@@ -19,6 +19,11 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      full_identity:
+        description: "方策ネットの凍結版の同一性を全版で検査する（既定は形式ごとに最新の1版）"
+        type: boolean
+        default: false
 
 # PR へ連続で push したとき、古い run は打ち切る
 concurrency:
@@ -74,7 +79,15 @@ jobs:
         run: cargo test --release --locked --lib forward_pass_is_fast_enough_for_hot_loop
 
       # 方策ネットの凍結版 rl_vN が元の重みと一手ずつ同じ手を指すこと（debug では推論が
-      # 重いので `#[cfg_attr(debug_assertions, ignore)]`。上のステップのビルドを使い回す。
-      # 実測 1版あたり約7秒）
+      # 重いので `#[cfg_attr(debug_assertions, ignore)]`。上のステップのビルドを使い回す）。
+      #
+      # **既定は形式ごとに最新の1版だけ**（2026-11-29。`frozen::tests::rl_identity_targets`）。
+      # 全版を直列に回すと 75 版で 7〜10分かかり、遅いランナーに当たるとジョブの 20分を超えた。
+      # 凍結ファイルと重みは凍結後に変わらないので、落ちるのは「凍結した版の固定コピーが違う」
+      # （新しい版はその形式の最新として必ず選ばれる）か「現行の rl:: が古い形式を再現できなく
+      # なった」（同じ形式の版は一緒に落ちる）だけ。版どうしはコア数のスレッドで並列に回す。
+      # 全版の検査は手動起動で `-f full_identity=true`（rl:: の推論まわりを大きく触ったとき）
       - name: Frozen rl_vN identity (release)
-        run: cargo test --release --locked --lib rl凍結版は元の重みと同じ手を指す
+        env:
+          FROZEN_IDENTITY_ALL: ${{ inputs.full_identity && '1' || '0' }}
+        run: cargo test --release --locked --lib rl凍結版は元の重みと同じ手を指す -- --nocapture

@@ -678,7 +678,74 @@ mod tests {
     }
 
     /// 方策ネットの凍結版 `rl_vN`・`rl_<系列>_vN` は元の重み（`rl_policy:models/<名前>.bin`）と
-    /// **同じ seed なら同じ手を指す**（`SOURCES` の rl_ 版を全部検査する）。
+    /// 方策ネットの凍結版の**形式**の鍵: 凍結ファイルから版ごとに違う部分（コメント・版名・型名・重みの
+    /// sha256）を除いた残りと、重みファイルの大きさ（ネットの大きさは重みの側で決まる）。
+    /// 同じ鍵の版は、推論・エンコーダ・行動マスク・定跡の強制のコードが文字どおり同じで、違うのは重みの
+    /// 値だけ。除き損ねると鍵が細かく割れるだけ（検査が増える側）なので、検査の漏れにはならない
+    fn rl_format_key(name: &str, src: &str) -> String {
+        let camel: String = name
+            .split('_')
+            .map(|part| {
+                let mut chars = part.chars();
+                chars.next().map(|c| c.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default()
+            })
+            .collect();
+        let code: Vec<&str> = src
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//") && !line.contains("WEIGHTS_SHA256"))
+            .collect();
+        let weights = std::fs::metadata(format!("{}/models/{name}.bin", env!("CARGO_MANIFEST_DIR")))
+            .map(|m| m.len())
+            .expect("重みファイルが無い");
+        format!("{weights}\n{}", code.join("\n").replace(name, "@").replace(&camel, "@"))
+    }
+
+    /// 同一性テストで検査する rl_ 版。`all` でなければ**形式ごとに最新の1版**（`SOURCES` は凍結の順）。
+    /// 凍結ファイルと重みは凍結後に変わらないので、このテストが落ちるのは ①凍結した版の固定コピーが
+    /// 元の重みと食い違う ②現行の `rl::` が古い形式を再現できなくなった、の2つだけ。①は新しい版が
+    /// その形式の最新として必ず選ばれ、②は同じ形式の版が全部一緒に落ちるので1版で足りる
+    /// （全版を直列に回すと 75 版で CI が 8〜10分かかり、20分の制限を超えるようになった。2026-11-29）
+    fn rl_identity_targets(all: bool) -> Vec<(&'static str, &'static str)> {
+        let rl: Vec<(&str, &str)> = SOURCES
+            .iter()
+            .map(|(_, name, src)| (*name, *src))
+            .filter(|(name, _)| name.starts_with("rl_"))
+            .collect();
+        if all {
+            return rl;
+        }
+        let keys: Vec<String> = rl.iter().map(|(name, src)| rl_format_key(name, src)).collect();
+        rl.iter()
+            .enumerate()
+            .filter(|(i, _)| !keys[i + 1..].contains(&keys[*i]))
+            .map(|(_, v)| *v)
+            .collect()
+    }
+
+    #[test]
+    fn rl同一性テストの対象は形式ごとの最新を含む() {
+        let targets: Vec<&str> = rl_identity_targets(false).iter().map(|(n, _)| *n).collect();
+        let all = rl_identity_targets(true);
+        // いちばん新しい版は必ず入る（凍結した版が検査されることの担保）
+        assert!(targets.contains(&all.last().unwrap().0), "最新の版が対象に無い: {targets:?}");
+        // 重みだけが違う版は1つにまとまる（鍵が割れると CI の時間が元に戻る）
+        let key = |name: &str| {
+            let (n, src) = all.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("{name} が無い"));
+            rl_format_key(n, src)
+        };
+        assert_eq!(key("rl_v29"), key("rl_v30"));
+        assert_eq!(key("rl_scratch6_v1"), key("rl_scratch6_v2"));
+        assert!(!targets.contains(&"rl_scratch6_v1"), "同じ形式の古い版が残っている: {targets:?}");
+        // 形式が違う版は分かれる（入力・行動マスク・定跡の内蔵・ネットの大きさ）
+        assert_ne!(key("rl_v29"), key("rl_scratch6_v2"));
+        assert_ne!(key("rl_scratch6_v2"), key("rl_scratch6w_v2"));
+        assert_ne!(key("rl_scratch5_v2"), key("rl_scratch5free_v1"));
+        assert!(targets.len() * 2 < all.len(), "対象が多すぎる（{} / {}）: {targets:?}", targets.len(), all.len());
+    }
+
+    /// **同じ seed なら同じ手を指す**（既定は形式ごとに最新の1版 = `rl_identity_targets`。
+    /// `FROZEN_IDENTITY_ALL=1` で `SOURCES` の rl_ 版を全部検査する = `rl::` の推論まわりを大きく触ったとき用。
+    /// CI では test.yml を手動起動して `full_identity` を付ける）。
     /// 序盤の定跡を内蔵した版（`rl_scratch_v1` から）は、元の重みを同じ定跡（`models/<名前>.openings.json`）の
     /// 同じ seed の予定で包んだもの（= `open:book:rl_policy:<重み>` と同じ作り）と比べる。
     /// 審判で数局を進め、手番ごとに両者へ同じ入力を渡して一手ずつ突き合わせる
@@ -690,13 +757,15 @@ mod tests {
         use crate::protocol::Color;
         use crate::referee::{Referee, StepResult};
         use crate::strategy::Strategy;
-        let rl_versions: Vec<(&str, &str)> = SOURCES
-            .iter()
-            .map(|(_, name, src)| (*name, *src))
-            .filter(|(name, _)| name.starts_with("rl_"))
-            .collect();
-        assert!(rl_versions.iter().any(|(n, _)| *n == "rl_v29"), "rl_v29 が無い");
-        for (version, src) in rl_versions {
+        let all = std::env::var("FROZEN_IDENTITY_ALL").is_ok_and(|v| v == "1");
+        let rl_versions = rl_identity_targets(all);
+        assert!(!rl_versions.is_empty(), "検査する rl_ 版が無い");
+        eprintln!(
+            "同一性を検査する版（{}）: {}",
+            if all { "全版" } else { "形式ごとの最新" },
+            rl_versions.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
+        );
+        let check = |version: &str, src: &str| {
             let path = format!("{}/models/{version}.bin", env!("CARGO_MANIFEST_DIR"));
             // 凍結時点と同じマスクで比較する。定数のない版は基本マスクを使う。
             let mask_version = src.lines().find_map(|line| {
@@ -759,6 +828,18 @@ mod tests {
                 game += 1;
             }
             assert!(total > 60, "{version} の {game} 局が短すぎる（計 {total} 試行）");
-        }
+        };
+        // 版どうしは独立なのでコア数のスレッドで分けて回す（食い違いの報告には版名が入る）
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(rl_versions.len());
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some((version, src)) = rl_versions.get(i) else { break };
+                    check(version, src);
+                });
+            }
+        });
     }
 }

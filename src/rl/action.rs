@@ -35,7 +35,8 @@ use crate::shogi::{
 /// 3 = 開き王手の仮説を自駒の遮りで絞る、4 = 相手に残り得る駒種とその動きも見る。
 /// 5 = 直前に王手で逃げた升への戻りを、王手が残ると確認できる場合に除く。
 /// 6 = 打ち歩詰めを否定できる歩打ちの反則からも占有を推定する。
-pub const MASK_VERSION: u32 = 6;
+/// 7 = 飛び駒反則の同方向の先と、移動前から王手になる開き王手仮説を除く。
+pub const MASK_VERSION: u32 = 7;
 
 pub const NUM_SQUARES: usize = 81;
 /// 方向×距離 64 ＋ 桂 2
@@ -318,6 +319,8 @@ struct Deduction {
     occupied: HashSet<Coord>,
     /// 飛び越え反則した (元のマス, 方向, 距離)。同じ元・方向でこれより遠い手は遮られる
     blocked_beyond: Vec<(Coord, (i8, i8), i8)>,
+    /// 反則した飛び駒の先。ピンの可能性も含み、占有の推定には使わない。
+    failed_ray_beyond: Vec<(Coord, (i8, i8), i8)>,
     check: Option<(Coord, Vec<CheckerHyp>)>,
     king_return: Option<Coord>,
 }
@@ -459,6 +462,7 @@ impl Deduction {
         let mut occupied: HashSet<Coord> = known_opponent.into_iter().collect();
 
         let mut blocked_beyond = vec![];
+        let mut failed_ray_beyond = vec![];
         if !view.you_in_check {
             let king = view
                 .your_pieces
@@ -497,6 +501,20 @@ impl Deduction {
                     Some(ShogiMove::Board { from, to, .. }) if king.is_some() => {
                         let (df, dr) = (to.file - from.file, to.rank - from.rank);
                         let dist = df.abs().max(dr.abs());
+                        // 王手中でない同一手番の失敗。遮りでもピンでも、同じ方向へ
+                        // さらに進むことでは解消しない。候補手だけを根拠にするので、
+                        // 不正な成りや行き所のない手を失敗の根拠にしない。
+                        if mask_version >= 7 && dist > 0
+                            && (df == 0 || dr == 0 || df.abs() == dr.abs())
+                            && view.your_pieces.iter().any(|p| {
+                                parse_usi_square(&p.square) == Some(from)
+                                    && rays(p.role).iter().any(|&d| {
+                                        orient(d, view.your_color) == (df.signum(), dr.signum())
+                                    })
+                            })
+                        {
+                            failed_ray_beyond.push((from, (df.signum(), dr.signum()), dist));
+                        }
                         if dist < 2 || (df != 0 && dr != 0 && df.abs() != dr.abs()) {
                             continue;
                         }
@@ -538,6 +556,7 @@ impl Deduction {
             twins,
             occupied,
             blocked_beyond,
+            failed_ray_beyond,
             check,
             king_return,
         }
@@ -596,6 +615,7 @@ impl Deduction {
             .then(|| possible_opponent_roles(view));
         let hyps = checker_hyps_on(
             &own, king, view.your_color, captured_at, mask_version >= 3, opponent_roles.as_deref(),
+            mask_version >= 7,
         );
         if hyps.is_empty() { None } else { Some((king, hyps)) }
     }
@@ -612,7 +632,7 @@ impl Deduction {
             return true;
         }
         if let ShogiMove::Board { from, to, .. } = *mv {
-            let beyond = self.blocked_beyond.iter().any(|&(f, unit, dist)| {
+            let beyond = self.blocked_beyond.iter().chain(&self.failed_ray_beyond).any(|&(f, unit, dist)| {
                 f == from && (2..=8).any(|k| k > dist && step(f, unit, k) == to)
             });
             if beyond {
@@ -658,6 +678,7 @@ fn checker_hyps_on(
     captured_at: Option<Coord>,
     check_capture_paths: bool,
     opponent_roles: Option<&[Role]>,
+    reject_prior_check: bool,
 ) -> Vec<CheckerHyp> {
     // 8方向の「最初の自駒の手前まで」
     let rays: Vec<((i8, i8), Vec<Coord>)> = ALL_DIRS
@@ -724,7 +745,15 @@ fn checker_hyps_on(
                             && (!check_capture_paths
                                 || !own.iter().any(|&piece| passes_through(o, x, piece)))
                             && opponent_roles.is_none_or(|roles| {
-                                roles.iter().any(|&role| role_reaches(role, color.other(), o, x))
+                                roles.iter().any(|&role| {
+                                    role_reaches(role, color.other(), o, x)
+                                        // 開き王手の仮説では玉と元の升oの間は空いている。
+                                        // oの駒が移動前から玉に利くなら、直前の自分の
+                                        // 受理手が合法だったことと矛盾する。別の駒種なら
+                                        // 矛盾しない可能性があれば、その仮説は残す。
+                                        && (!reject_prior_check
+                                            || !role_reaches(role, color.other(), o, king))
+                                })
                             })
                     });
                 if let Some((oi, _)) = opens {
@@ -750,7 +779,7 @@ pub(crate) fn checker_squares_at(
     color: Color,
     captured_at: Option<Coord>,
 ) -> Vec<Coord> {
-    let mut out: Vec<Coord> = checker_hyps_on(own, king, color, captured_at, true, None)
+    let mut out: Vec<Coord> = checker_hyps_on(own, king, color, captured_at, true, None, false)
         .into_iter()
         .map(|h| h.square)
         .collect();
@@ -1141,9 +1170,30 @@ mod tests {
         assert!(legal_mask_with_version(&view, &log, &tried, 3)[action]);
         assert!(!allowed(&view, &log, &tried, escape));
 
-        // 3四角→1二で4三角の筋が開いた局面では、1五玉が成立する。
+        // v6では3四角→1二による開き王手を残していた。しかし、その角は
+        // 移動前から1六玉に利くので、直前の自分の受理手の合法性と矛盾する。
         view = view_from_sfen("1k7/5R2b/5b3/9/9/6P1K/8P/R8/9", Color::Sente, &[]);
-        assert!(allowed(&view, &log, &tried, escape));
+        assert!(legal_mask_with_version(&view, &log, &tried, 6)[action]);
+        assert!(!allowed(&view, &log, &tried, escape));
+
+        // 成立する例: 3四銀が2三金を取り、4三角の筋を開く。
+        // 銀は移動前には1六玉に利かない。1五玉の合法性を真実の盤面でも確認。
+        use crate::selfplay::StartState;
+        use crate::shogi::{Piece, Position};
+        let mut pos = Position::empty(Color::Gote);
+        for (sq,color,role) in [("8a",Color::Gote,Role::King),("4c",Color::Gote,Role::Bishop),
+            ("3d",Color::Gote,Role::Silver),("1f",Color::Sente,Role::King),
+            ("4b",Color::Sente,Role::Rook),("2c",Color::Sente,Role::Gold),
+            ("3f",Color::Sente,Role::Pawn),("1g",Color::Sente,Role::Pawn)] {
+            pos.set(parse_usi_square(sq).unwrap(), Some(Piece {color,role}));
+        }
+        assert!(!pos.in_check(Color::Sente));
+        let mut referee = Referee::from_start(StartState {pos,logs:Default::default(),fouls:[0,0],plies:0});
+        assert_eq!(referee.step("3d2c",0), StepResult::Accepted);
+        view = referee.view(Color::Sente,[0,0],0);
+        assert!(view.you_in_check);
+        assert!(referee.position().is_legal(&parse_usi(escape).unwrap()));
+        assert!(allowed(&view,referee.log(Color::Sente),referee.foul_tried(Color::Sente),escape));
     }
 
     #[test]
@@ -1341,16 +1391,19 @@ mod tests {
         assert!(allowed(&view, &log, &tried2, "G*2f"));
     }
 
-    /// ピンされうる駒（玉の筋で最初の自駒）が筋から外れる飛び越え反則は、原因がピンかも
-    /// しれないので推論しない
+    /// ピンの可能性があっても先は除くが、遮っている相手駒の位置は推定しない。
     #[test]
-    fn ピンされうる駒の反則からは推論しない() {
+    fn ピンされうる駒の反則でも先を除くが占有は推定しない() {
         // 5九玉の真上 5八に飛車。横へ動く反則はピン（5筋の上に相手の飛び駒）でもありうる
         let mut view = view_from_sfen("4k4/9/9/9/9/9/9/4R4/4K4", Color::Sente, &[]);
         view.you_in_check = false;
         let log = ObservationLog::default();
         let tried: HashSet<String> = ["5h3h".to_string()].into();
-        assert!(allowed(&view, &log, &tried, "5h2h"));
+        let a = encode_usi("5h2h", Color::Sente).unwrap();
+        assert!(legal_mask_with_version(&view, &log, &tried, 6)[a]);
+        assert!(!allowed(&view, &log, &tried, "5h2h"));
+        assert!(deduce(&view, &log, &tried).occupied.is_empty());
+        assert!(deduced_facts(&view, &log, &tried).blocked.is_empty());
         // 筋に沿う動き（縦）の反則なら原因は遮りしかない
         let tried_up: HashSet<String> = ["5h5d".to_string()].into();
         assert!(!allowed(&view, &log, &tried_up, "5h5c"));
@@ -1408,5 +1461,162 @@ mod tests {
             one.record(e.clone());
         }
         assert!(allowed(&view, &one, &tried, "B*2b"));
+    }
+
+    #[test]
+    fn failed_ray_guard_keeps_shorter_other_direction_and_invalid_evidence() {
+        let mut view = view_from_sfen("k8/9/9/9/9/9/9/3B1K3/9", Color::Sente, &[]);
+        view.you_in_check = false;
+        let log = ObservationLog::default();
+        let tried = HashSet::from(["6h4f".to_string()]);
+        assert!(!allowed(&view, &log, &tried, "6h3e"));
+        assert!(!allowed(&view, &log, &tried, "6h1c+"));
+        assert!(allowed(&view, &log, &tried, "6h5g"));
+        assert!(allowed(&view, &log, &tried, "6h7g"));
+        assert!(allowed(&view, &log, &HashSet::new(), "6h3e"));
+        for bad in ["6h4f+", "7h4f"] {
+            assert!(allowed(&view, &log, &HashSet::from([bad.to_string()]), "6h3e"));
+        }
+    }
+
+    #[test]
+    fn failed_ray_guard_does_not_apply_during_check() {
+        use crate::selfplay::StartState;
+        use crate::shogi::{Piece, Position};
+        let mut pos = Position::empty(Color::Sente);
+        for (sq, color, role) in [("5i", Color::Sente, Role::King), ("3g", Color::Sente, Role::Rook),
+            ("5a", Color::Gote, Role::Rook), ("1a", Color::Gote, Role::King)] {
+            pos.set(parse_usi_square(sq).unwrap(), Some(Piece { color, role }));
+        }
+        let mut referee = Referee::from_start(StartState { pos, logs: Default::default(), fouls: [0,0], plies: 0 });
+        assert_eq!(referee.step("3g4g", 0), StepResult::Foul);
+        let view = referee.view(Color::Sente, [0,0], 0);
+        assert!(referee.position().is_legal(&parse_usi("3g5g").unwrap()));
+        assert!(allowed(&view, referee.log(Color::Sente), referee.foul_tried(Color::Sente), "3g5g"));
+    }
+
+    #[test]
+    fn failed_ray_guard_reachable_regression() {
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/failed-ray-regression.json"
+        )).unwrap();
+        let mut legal_checked = 0;
+        for fixture in fixtures.as_array().unwrap() {
+            let mut referee = Referee::new();
+            for trial in fixture["attempts"].as_array().unwrap() {
+                let side = referee.to_move();
+                let view = referee.view(side, [0, 0], 0);
+                let mask = legal_mask(&view, referee.log(side), referee.foul_tried(side));
+                for mv in referee.position().legal_moves() {
+                    assert!(mask[encode_move(&mv, side).unwrap()], "legal {}", mv.to_usi());
+                    legal_checked += 1;
+                }
+                let result = referee.step(trial["usi"].as_str().unwrap(), 0);
+                assert_eq!(result, if trial["accepted"].as_bool().unwrap() {
+                    StepResult::Accepted
+                } else {
+                    StepResult::Foul
+                }, "{}", fixture["name"]);
+            }
+            let side = referee.to_move();
+            let view = referee.view(side, [0, 0], 0);
+            let target = fixture["target"].as_str().unwrap();
+            let expected = fixture["expected_legal"].as_bool().unwrap();
+            assert_eq!(referee.position().is_legal(&parse_usi(target).unwrap()), expected);
+            let mask = legal_mask(&view, referee.log(side), referee.foul_tried(side));
+            assert_eq!(mask[encode_usi(target, side).unwrap()], expected, "{}", fixture["name"]);
+            if !expected {
+                assert!(legal_mask_with_version(&view, referee.log(side), referee.foul_tried(side), 6)
+                    [encode_usi(target, side).unwrap()], "old mask must reproduce the gap");
+            }
+        }
+        println!("fixture legal moves checked: {legal_checked}");
+    }
+
+    #[test]
+    fn prior_check_guard_rejects_false_interposition_for_both_sides() {
+        use crate::selfplay::StartState;
+        use crate::shogi::{Piece, Position};
+        for (turn, pieces, capture, silver, king_capture) in [
+            (Color::Sente, vec![("9i",Color::Sente,Role::King),("4a",Color::Sente,Role::Dragon),
+                ("6c",Color::Gote,Role::King),("5b",Color::Gote,Role::Gold),("7a",Color::Gote,Role::Silver)],
+                "4a5b","7a6b","6c5b"),
+            (Color::Gote, vec![("1a",Color::Gote,Role::King),("6i",Color::Gote,Role::Dragon),
+                ("4g",Color::Sente,Role::King),("5h",Color::Sente,Role::Gold),("3i",Color::Sente,Role::Silver)],
+                "6i5h","3i4h","4g5h"),
+        ] {
+            let mut pos = Position::empty(turn);
+            for (sq,color,role) in pieces { pos.set(parse_usi_square(sq).unwrap(), Some(Piece {color,role})); }
+            let mut referee = Referee::from_start(StartState {pos,logs:Default::default(),fouls:[0,0],plies:0});
+            assert!(!referee.position().in_check(turn.other()));
+            assert_eq!(referee.step(capture,0), StepResult::Accepted);
+            let side = referee.to_move();
+            let view = referee.view(side,[0,0],0);
+            let log = referee.log(side);
+            let tried = referee.foul_tried(side);
+            assert!(legal_mask_with_version(&view,log,tried,6)[encode_usi(silver,side).unwrap()]);
+            assert!(!allowed(&view,log,tried,silver));
+            assert!(referee.position().is_legal(&parse_usi(king_capture).unwrap()));
+            assert!(allowed(&view,log,tried,king_capture));
+        }
+    }
+
+    #[test]
+    fn prior_check_guard_keeps_a_valid_mover_role_and_promoted_capture() {
+        use crate::selfplay::StartState;
+        use crate::shogi::{Piece, Position};
+        let mut pos = Position::empty(Color::Gote);
+        for (sq,color,role) in [("1a",Color::Gote,Role::King),("5h",Color::Gote,Role::Rook),
+            ("6h",Color::Gote,Role::Lance),("7h",Color::Sente,Role::King),
+            ("6g",Color::Sente,Role::Gold),("6i",Color::Sente,Role::Gold)] {
+            pos.set(parse_usi_square(sq).unwrap(), Some(Piece {color,role}));
+        }
+        assert!(!pos.in_check(Color::Sente));
+        let mut referee = Referee::from_start(StartState {pos,logs:Default::default(),fouls:[0,0],plies:0});
+        // A rook moving from 6h would already check 7h, but a lance does not.
+        // The lance captures and promotes on 6i, opening the rook on 5h.
+        assert_eq!(referee.step("6h6i+",0), StepResult::Accepted);
+        let view = referee.view(Color::Sente,[0,0],0);
+        assert!(view.you_in_check);
+        assert!(referee.position().is_legal(&parse_usi("6g6h").unwrap()));
+        assert!(allowed(&view,referee.log(Color::Sente),referee.foul_tried(Color::Sente),"6g6h"));
+    }
+
+    #[test]
+    fn prior_check_guard_reachable_regressions_and_legal_alternatives() {
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/discovered-check-regression.json"
+        )).unwrap();
+        let mut legal_checked = 0;
+        for fixture in fixtures.as_array().unwrap() {
+            let mut referee = Referee::new();
+            for trial in fixture["attempts"].as_array().unwrap() {
+                let side = referee.to_move();
+                let view = referee.view(side, [0, 0], 0);
+                let mask = legal_mask(&view, referee.log(side), referee.foul_tried(side));
+                for mv in referee.position().legal_moves() {
+                    assert!(mask[encode_move(&mv, side).unwrap()], "legal {}", mv.to_usi());
+                    legal_checked += 1;
+                }
+                let result = referee.step(trial["usi"].as_str().unwrap(), 0);
+                assert_eq!(result, if trial["accepted"].as_bool().unwrap() {
+                    StepResult::Accepted
+                } else {
+                    StepResult::Foul
+                }, "{}", fixture["name"]);
+            }
+            let side = referee.to_move();
+            let view = referee.view(side, [0, 0], 0);
+            let target = fixture["target"].as_str().unwrap();
+            let expected = fixture["expected_legal"].as_bool().unwrap();
+            assert_eq!(referee.position().is_legal(&parse_usi(target).unwrap()), expected);
+            let mask = legal_mask(&view, referee.log(side), referee.foul_tried(side));
+            assert_eq!(mask[encode_usi(target, side).unwrap()], expected, "{}", fixture["name"]);
+            if !expected {
+                assert!(legal_mask_with_version(&view, referee.log(side), referee.foul_tried(side), 6)
+                    [encode_usi(target, side).unwrap()], "old mask must reproduce the gap");
+            }
+        }
+        println!("fixture legal moves checked: {legal_checked}");
     }
 }

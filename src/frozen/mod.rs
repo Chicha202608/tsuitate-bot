@@ -456,7 +456,7 @@ pub const SHARED_MODEL_PINS: &[(&str, &str, &str, &str)] = &[
         // 規則 4 込みは `latest`（まだ誰も入力に使っていない）。`new` の出力が変わらないことは
         // `rl凍結版は元の重みと同じ手を指す`（全版）で確かめた。ここは「読んだ上での更新」
         "src/deduce_king.rs",
-        "b0a21fc3be7932b800fd685338684e3a2eca222ed9a32f513fe6deb9a3149426",
+        "2c8176bc2b52ffb11165aa5f8d915ee18cb46c0698b9bf52edc83acd31d77498",
         "deduce_king",
         include_str!("../deduce_king.rs"),
     ),

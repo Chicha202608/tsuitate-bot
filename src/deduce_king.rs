@@ -79,8 +79,6 @@ struct LastOpp {
     /// 直前の自分の手が王手だったときの、その手の後の自駒だけの盤
     checking_board: Option<Position>,
     captured_sq: Option<Coord>,
-    /// 規則 2 が効く手だったとき、そのときの自分の持ち駒
-    discover_hand: Option<HashMap<Role, u32>>,
     /// 直前の自分の受理手（`KingCandidatesTight::last_my_move`）
     my_move: Option<(Coord, Option<Coord>, bool)>,
 }
@@ -308,13 +306,13 @@ impl KingCandidatesTight {
                     self.cands = all_squares();
                     self.known.clear();
                 } else {
-                    if rules & Self::RULE_FOUL_OCC != 0 {
+                    // 相手の手が王手なら、次の自分の受理手まで反則を読まない（`in_check`）ので材料は要らない
+                    if rules & Self::RULE_FOUL_OCC != 0 && !gave_check {
                         self.last_opp = Some(LastOpp {
                             prev: self.cands.clone(),
                             board: board.clone(),
                             checking_board: checking_board.clone(),
                             captured_sq,
-                            discover_hand: by_check.then(|| self.model.my_hand()),
                             my_move: self.last_my_move,
                         });
                     }
@@ -577,17 +575,14 @@ impl LastOpp {
     /// 7三の玉は竜が隣なので動くしかなく、動けば 7三は空く。8三・9三の玉への王手は 7三が埋まっていては届かない。
     /// なので 7三の玉が逃げた先の 8二 は落ち、8三・9三（7三への合駒で受けた）は残る
     fn recompute(&self, my_color: Color, rules: u8, s: Coord) -> std::collections::BTreeSet<Coord> {
-        let discover = self
-            .discover_hand
-            .as_ref()
-            .map(|hand| DiscoveredCheck::new(hand, &self.board, my_color));
         let st = OppStep {
             my_color,
             board: &self.board,
             checking_board: self.checking_board.as_ref(),
             captured_sq: self.captured_sq,
             use_capture: rules & KingCandidatesTight::RULE_CAPTURE != 0,
-            discover,
+            // 相手の手は王手ではない（王手なら材料を持たない）ので、規則 2 の出番は無い
+            discover: None,
         };
         let mut out = st.stay(&self.prev);
         let not_s: std::collections::BTreeSet<Coord> = self.prev.iter().copied().filter(|&k| k != s).collect();
@@ -998,7 +993,6 @@ mod tests {
             board: board.clone(),
             checking_board: Some(board.clone()),
             captured_sq: None,
-            discover_hand: None,
             my_move: Some((sq("6c"), Some(sq("6a")), false)),
         };
         let step = OppStep {
@@ -1323,7 +1317,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(seed);
         let colors = [Color::Sente, Color::Gote];
         let drop_roles = [Role::Lance, Role::Knight, Role::Silver, Role::Gold, Role::Bishop, Role::Rook];
-        let (mut checked, mut narrower, mut slider_fouls) = (0usize, 0usize, 0usize);
+        let (mut checked, mut narrower, mut slider_fouls, mut promote_fouls) = (0usize, 0usize, 0usize, 0usize);
         for game in 0..games {
             let mut referee = Referee::new();
             let mut all = colors.map(KingCandidatesTight::latest);
@@ -1353,7 +1347,7 @@ mod tests {
                         (-1..=1i8)
                             .flat_map(|a| (-1..=1i8).map(move |b| (a, b)))
                             .filter(|&d| d != (0, 0))
-                            .filter_map(move |d| {
+                            .flat_map(move |d| {
                                 let to = Coord { file: from.file + 2 * d.0, rank: from.rank + 2 * d.1 };
                                 let orth = d.0 == 0 || d.1 == 0;
                                 let fwd = if side == Color::Sente { -1 } else { 1 };
@@ -1362,9 +1356,13 @@ mod tests {
                                     Role::Bishop | Role::Horse => !orth,
                                     _ => d == (0, fwd),
                                 };
-                                (ok && on_board(to) && pos.piece_at(to).is_none_or(|q| q.color != side)
-                                    && !(p.role == Role::Lance && (to.rank == 1 || to.rank == 9)))
-                                    .then(|| crate::board::make_usi_move(from, to, false))
+                                let ok = ok && on_board(to) && pos.piece_at(to).is_none_or(|q| q.color != side);
+                                // 成りと不成の両方を混ぜる。成れない成り（竜・馬・敵陣の外）と香の行き所のない不成は
+                                // 間のマスが空でも反則になるので、`foul_occupied` がそれを根拠にしないことを踏む
+                                [false, true]
+                                    .into_iter()
+                                    .filter(move |_| ok)
+                                    .map(move |promote| crate::board::make_usi_move(from, to, promote))
                             })
                     })
                     .collect();
@@ -1398,6 +1396,7 @@ mod tests {
                     && matches!(referee.log(side).events().get(fouls_before), Some(Observation::MyFoul { .. }))
                 {
                     slider_fouls += 1;
+                    promote_fouls += usi.ends_with('+') as usize;
                 }
                 step_no += 1;
                 for me in colors {
@@ -1422,8 +1421,11 @@ mod tests {
                 }
             }
         }
-        println!("検査 {checked} / 規則 4 で絞れた {narrower} / 飛び駒の2マスの反則 {slider_fouls}");
+        println!(
+            "検査 {checked} / 規則 4 で絞れた {narrower} / 飛び駒の2マスの反則 {slider_fouls}（うち成りの指定 {promote_fouls}）"
+        );
         assert!(slider_fouls > 0, "飛び駒の反則が起きていない");
+        assert!(promote_fouls > 0, "成りを指定した飛び駒の反則が起きていない");
         assert!(narrower > 0, "規則 4 で一度も絞れていない");
     }
 

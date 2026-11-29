@@ -451,8 +451,12 @@ pub const SHARED_MODEL_PINS: &[(&str, &str, &str, &str)] = &[
         // 締めた相手玉の候補（エンコーダ v6 の `king_tight` のプレーン）。v6 以降の encode.rs を固定コピーした
         // 方策ネットの凍結版が共有のまま呼ぶ（2026-11-23、rl_scratch5free_v1 の凍結で足した。この版のネットは
         // v5 の 124枚しか読まないが、エンコーダの固定コピーは v6 の全プレーンを書く）
+        // 2026-11-30 更新: 規則 4（今の手番の反則で埋まったと分かったマスから、直前の相手の1手を計算し直す）を
+        // `RULE_FOUL_OCC` として足した。凍結版の固定コピーとエンコーダが呼ぶ `KingCandidatesTight::new` は規則 1〜3 のままで、
+        // 規則 4 込みは `latest`（まだ誰も入力に使っていない）。`new` の出力が変わらないことは
+        // `rl凍結版は元の重みと同じ手を指す`（全版）で確かめた。ここは「読んだ上での更新」
         "src/deduce_king.rs",
-        "3e60b7cc896464b9ca524ed5731da0c3859cc7899c7bb5ace7a4d984ff310864",
+        "2c8176bc2b52ffb11165aa5f8d915ee18cb46c0698b9bf52edc83acd31d77498",
         "deduce_king",
         include_str!("../deduce_king.rs"),
     ),

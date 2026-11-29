@@ -766,7 +766,11 @@
   段階ごとに前の版との差が縮んで凍結できなくなり、次の実験の対照が凍結版で取れなくなるため緩めた。詳細は `docs/frozen-versions.md`）
   （推論の一式を固定コピー・重みを埋め込み。共有のまま使う `src/model.rs` は
   `SHARED_MODEL_PINS` で pin。同一性確認は `frozen::tests::rl凍結版は元の重みと同じ手を指す`
-  が `SOURCES` の rl_ 版を全部一手ずつ突き合わせる＝登録するだけで検査される）。
+  が `SOURCES` の rl_ 版を一手ずつ突き合わせる＝登録するだけで検査される。**既定は形式ごとに最新の1版**
+  〔2026-11-29〜。凍結ファイルのコード部分と重みの大きさが同じ版を1組にまとめる。全版を直列に回すと 75 版で
+  CI が 7〜10分かかりジョブの 20分を超えたため。新しい版はその形式の最新として必ず選ばれる〕。全版は
+  `FROZEN_IDENTITY_ALL=1`、CI では `gh workflow run test.yml -f full_identity=true` = `rl::` の推論まわりを
+  大きく触ったとき）。
   登録は `frozen/mod.rs`（`pub mod` と `SOURCES`）・`strategy::make`/`make_seeded`・
   arena.yml の baselines 既定値（2か所）。
   **ガントレットの既定は rl_v15 以降＋歩哨の `estimator_v14`**（2026-09-30 ユーザー判断）。

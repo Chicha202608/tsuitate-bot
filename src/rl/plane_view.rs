@@ -166,6 +166,12 @@ fn layout() -> Vec<Spec> {
         add(e::E_HAND + i, G_COUNT, format!("相手の持ち駒の上界 {k}"), Unit::Pieces(e::ROLE_TOTAL[i]));
     }
     for (i, k) in KANJI[..7].iter().enumerate() {
+        add(e::E_OPP_BOARD + e::OB_LO + i, G_COUNT, format!("相手の盤上の駒数の下界 {k}"), Unit::Pieces(e::ROLE_TOTAL[i]));
+    }
+    for (i, k) in KANJI[..7].iter().enumerate() {
+        add(e::E_OPP_BOARD + e::OB_HI + i, G_COUNT, format!("相手の盤上の駒数の上界 {k}"), Unit::Pieces(e::ROLE_TOTAL[i]));
+    }
+    for (i, k) in KANJI[..7].iter().enumerate() {
         add(e::E_LOST_FRESH + i, G_COUNT, format!("{k}を最後に取られてからの鮮度"), Unit::Raw);
     }
     // 局面の数値
@@ -284,7 +290,7 @@ mod tests {
                 "king_fouls" => "v4",
                 "lost_fresh" | "lost_roles" | "cap_roles" | "pawn_files" => "v5",
                 "ray_hits" => "v7",
-                "drop_fouls" | "king_tight4" | "home_knights" => "v8",
+                "drop_fouls" | "king_tight4" | "home_knights" | "opp_board" => "v8",
                 _ => "v6",
             };
             for i in start..start + n {

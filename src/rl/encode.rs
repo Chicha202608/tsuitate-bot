@@ -193,8 +193,20 @@ pub(crate) const E_KING_TIGHT4: usize = E_DROP_FOUL + 2; // 1: 相手玉がい�
 // いないと分かったら 2五。docs/rl-deepnash-design.md の v8）。並びは [2一の桂のマス, 8一の桂のマス, 2一の桂が枠の外
 // かもしれない（全面）, 8一の桂が枠の外かもしれない（全面）]。履歴が欠けたら上界（枠の中の自駒のいないマスと、枠の外 = 1）
 pub(crate) const E_HOME_KNIGHT: usize = E_KING_TIGHT4 + 1; // 4: 初期配置の桂がいうる枠の中のマス ×2・枠の外かもしれない ×2
-/// エンコーダ v8 のプレーン数（v7 + 歩以外の打ちの反則 2枚 + 締めた相手玉の候補の規則 4 込み 1枚 + 初期配置の桂の居場所 4枚）
-pub const NUM_PLANES_V8: usize = E_HOME_KNIGHT + 4;
+// v8 の4組目: 相手の盤上の駒数の下界と上界（駒種別、成りは戻す。全面に放送）。盤上の数 = 保有数（`P_OPP_HOLD`。厳密）−
+// 持ち駒なので、下界 = 保有数 − 持ち駒の上界（`E_HAND` と同じ値）、上界 = 保有数 − 持ち駒の下界。下界は既存の2組の差で
+// 1次式どおりに書けるが、幹がその差を実際に作っているかは別なので明示する（2026-11-30 ユーザー判断）。持ち駒の下界は
+// 既存の入力に無い情報: 相手が駒を取った手は打ちではないので、取られた自駒は、その後の相手の「駒を取らない手」の数
+// だけしか打たれていない。駒種ごとに「取られたら +1、相手が駒を取らない手を指したら −1（0 で止める）」と数えると、
+// 相手がその駒種を打てるときは必ず打ったとしたときの持ち駒になり、これが下界（駒種ごとに別々に最小にしてよい）。
+// 履歴が欠けたら持ち駒の下界は 0・上界は保有数（= 盤上の下界は 0、上界は保有数）。並びは [下界 ×7, 上界 ×7]
+// （`HAND_ROLES` 順。tsuitate-nn の `--opp-board-planes`）
+pub(crate) const E_OPP_BOARD: usize = E_HOME_KNIGHT + 4; // 14: 相手の盤上の駒数の下界 ×7・上界 ×7
+pub(crate) const OB_LO: usize = 0;
+pub(crate) const OB_HI: usize = 7;
+/// エンコーダ v8 のプレーン数（v7 + 歩以外の打ちの反則 2枚 + 締めた相手玉の候補の規則 4 込み 1枚 + 初期配置の桂の居場所 4枚 +
+/// 相手の盤上の駒数の下界・上界 14枚）
+pub const NUM_PLANES_V8: usize = E_OPP_BOARD + 14;
 /// `drop_fouls` を使うネットが読まない v1 のプレーン（歩以外の打ち先 6駒種。[今の手番, 過去の手番]）。
 /// tsuitate-nn の `model.DROPPABLE_PLANES` の `drop_roles` / `past_drop_roles` と同じ
 pub const DROP_ROLE_PLANES: [[usize; 6]; 2] = {
@@ -208,7 +220,7 @@ pub const DROP_ROLE_PLANES: [[usize; 6]; 2] = {
     out
 };
 /// v3 以降で足したプレーンの組（名前, 先頭のプレーン, 枚数）。tsuitate-nn の `model.EXTRA_PLANES` と同じ
-pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 18] = [
+pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 19] = [
     ("opp_hand", E_HAND, 7),
     ("opp_fouls", E_FOUL, 3),
     ("king_fouls", E_KING_FOUL, 1),
@@ -227,6 +239,7 @@ pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 18] = [
     ("drop_fouls", E_DROP_FOUL, 2),
     ("king_tight4", E_KING_TIGHT4, 1),
     ("home_knights", E_HOME_KNIGHT, 4),
+    ("opp_board", E_OPP_BOARD, 14),
 ];
 
 /// プレーン数 → 観測の長さ。対応するエンコーダが無いプレーン数は None
@@ -450,7 +463,8 @@ const LINE_DIRS: [(i8, i8); 8] = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1
 /// `NUM_PLANES_V5 * 81` は v5（v4 の後ろに取った駒・取られた駒の一覧）、`NUM_PLANES_V6 * 81` は v6
 /// （v5 の後ろに、締めた相手玉の候補・王手からの手数・逃げた王手駒の候補・自駒の利き・自玉の筋・相手の手数の合計・
 /// 相手に位置が伝わっている自駒）、`NUM_PLANES_V7 * 81` は v7（v6 の後ろに飛び駒の線の先の確定駒）、
-/// `NUM_PLANES_V8 * 81` は v8（v7 の後ろに歩以外の打ちの反則・締めた相手玉の候補の規則 4 込み・初期配置の桂の居場所）
+/// `NUM_PLANES_V8 * 81` は v8（v7 の後ろに歩以外の打ちの反則・締めた相手玉の候補の規則 4 込み・初期配置の桂の居場所・
+/// 相手の盤上の駒数の下界と上界）
 pub fn encode_into(
     view: &PlayerView,
     log: &ObservationLog,
@@ -524,6 +538,8 @@ pub fn encode_into_cached(
     let mut king_fouls: Vec<(Coord, u32)> = vec![];
     // 取られた駒種ごとの、最後に取られた手数（v5）
     let mut lost_mn: [Option<u32>; 7] = [None; 7];
+    // 相手の持ち駒の下界（v8）。取られたら +1、相手が駒を取らない手を指したら −1（その手が打ちだったかもしれない）
+    let mut hand_lo = [0u32; 7];
     // 王手からの手数（v6）。「自由な手」= 王手への応手でも駒取りでも王手でもない相手の手（行き先の手掛かりが無い）。
     // 王手かどうかは直後の `Check` で分かるので、いったん数えて王手だったら戻す
     let (mut gave_ever, mut got_ever) = (false, false);
@@ -699,6 +715,23 @@ pub fn encode_into_cached(
                 lost_mn[i] = Some(*move_number);
             }
         }
+        if let Observation::OpponentMoved { captured_my_piece_at, .. } = event {
+            match model.lost_pieces().get(lost_before) {
+                Some(&(_, role)) => {
+                    if let Some(i) = hand_index(unpromote_role(role)) {
+                        hand_lo[i] += 1;
+                    }
+                }
+                // 駒を取らない手は打ちだったかもしれない（どの駒種でも）。取ったのに model が追えなかった手は
+                // 履歴の食い違いとして下で 0 へ戻す
+                None if captured_my_piece_at.is_none() => {
+                    for n in &mut hand_lo {
+                        *n = n.saturating_sub(1);
+                    }
+                }
+                None => {}
+            }
+        }
     }
     for v in &mut p.buf[P_LOST_COUNT * 81..(P_LOST_COUNT + 1) * 81] {
         *v = v.min(1.0);
@@ -775,6 +808,13 @@ pub fn encode_into_cached(
         for i in 0..7 {
             let bound = if lost_counted { lost[i].min(hold[i]) } else { hold[i] };
             p.fill(E_HAND + i, bound as f32 / ROLE_TOTAL[i] as f32);
+            if v8 {
+                // 盤上の下界・上界（持ち駒の上界・下界の裏返し）。持ち駒の下界は上界を超えない
+                let lo = if lost_counted { hand_lo[i].min(bound) } else { 0 };
+                let total = ROLE_TOTAL[i] as f32;
+                p.fill(E_OPP_BOARD + OB_LO + i, (hold[i] - bound) as f32 / total);
+                p.fill(E_OPP_BOARD + OB_HI + i, (hold[i] - lo) as f32 / total);
+            }
         }
         // 相手の反則の時系列（鮮度は相手の手番を閉じた `OpponentMoved` の手数で測る。P_LOST と同じ）
         p.fill(E_FOUL + EF_LAST, opp_fouls_last as f32 / max_fouls);
@@ -2013,6 +2053,32 @@ mod tests {
         assert_eq!(bound_of(&with_foul, NUM_PLANES_V3).0, 1.0 / total);
     }
 
+    /// v8 の相手の盤上の駒数: 下界 = 保有数 − 持ち駒の上界、上界 = 保有数 − 持ち駒の下界。持ち駒の下界は、取った直後
+    /// （相手がまだ打てていない）には取った数で、相手が駒を取らない手を指すたびに1ずつ減る。履歴が欠けたら下界 0・上界は保有数
+    #[test]
+    fn v8の相手の盤上の駒数は取った後に打てた手数で上界が締まる() {
+        let pawn = hand_index(Role::Pawn).unwrap();
+        let total = ROLE_TOTAL[pawn] as f32;
+        let board_of = |referee: &Referee, log: &ObservationLog| -> (f32, f32) {
+            let view = referee.view(Color::Sente, [0, 0], 0);
+            let obs = encode_planes(NUM_PLANES_V8, &view, log, &HashSet::new());
+            (plane(&obs, E_OPP_BOARD + OB_LO + pawn)[0] * total, plane(&obs, E_OPP_BOARD + OB_HI + pawn)[0] * total)
+        };
+        let mut referee = Referee::new();
+        // 後手が先手の歩を2五で取った直後: 後手の歩の保有数は 9 + 1 = 10、持ち駒はちょうど 1枚（まだ打てていない）
+        for usi in ["2g2f", "2c2d", "2f2e", "2d2e"] {
+            assert!(matches!(referee.step(usi, 0), StepResult::Accepted), "{usi}");
+        }
+        assert_eq!(board_of(&referee, referee.log(Color::Sente)), (9.0, 9.0), "取った直後は盤上の数が確定する");
+        // 空ログ（再起動後）は下界 0・上界は保有数（このとき保有数は視界から 10 と分かる）
+        assert_eq!(board_of(&referee, &ObservationLog::default()), (0.0, 10.0));
+        // 後手が駒を取らない手を1手指すと、その手が歩打ちだったかもしれないので上界が戻る
+        for usi in ["1g1f", "5a5b"] {
+            assert!(matches!(referee.step(usi, 0), StepResult::Accepted), "{usi}");
+        }
+        assert_eq!(board_of(&referee, referee.log(Color::Sente)), (9.0, 10.0));
+    }
+
     /// エンコーダ v3 の前半は v2 と同じ・v4 の前半は v3 と同じで、足した組は審判の真実から数え直した値と一致する:
     /// - 相手の持ち駒の上界 = min(相手が取った自駒の数, 相手の保有数)。取った数は「相手の本当の持ち駒＋相手が打った数」
     ///   なので、上界は本当の持ち駒を下回らない
@@ -2031,6 +2097,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(13);
         let (mut n, mut n_hand, mut n_tight, mut n_fouls, mut n_checked, mut n_king) = (0, 0, 0, 0, 0, 0);
         let (mut n_cap, mut n_lost, mut n_pawn_file, mut n_twice) = (0, 0, 0, 0);
+        let (mut n_board_lo, mut n_board_hi) = (0, 0);
         for game in 0..12 {
             let mut referee = Referee::new();
             // 確定事実はログを先頭からたどり直すと長い局ほど重いので、途中状態を使い回す（結果は同じ）
@@ -2038,6 +2105,8 @@ mod tests {
             // 側ごとの閉じた手番（反則数と、手番の頭で王手を受けていたか。手番を閉じた手数つき）と、打った駒の数
             let mut turns: [Vec<(Turn, u32)>; 2] = [vec![], vec![]];
             let mut dropped = [[0u32; 7]; 2];
+            // 側ごとの、相手の持ち駒の下界（v8）を審判の手から数え直したもの（相手が駒を取ったら +1、取らない手なら −1）
+            let mut hand_lo = [[0u32; 7]; 2];
             // 側ごとの、自玉の移動で反則したマスと反則した手数
             let mut king_fouls: [Vec<(Coord, u32)>; 2] = [vec![], vec![]];
             // 側ごとの、取った駒（駒種の番号, マス）と取られた駒（駒種の番号, マス, 取られた手数）
@@ -2056,6 +2125,8 @@ mod tests {
                 let mut v3 = vec![0.0; NUM_PLANES_V3 * 81];
                 let mut v4 = vec![0.0; NUM_PLANES_V4 * 81];
                 let mut v5 = vec![0.0; NUM_PLANES_V5 * 81];
+                let mut v8 = vec![0.0; NUM_PLANES_V8 * 81];
+                encode_into_cached(&view, log, tried, &mut v8, &mut caches[me]);
                 encode_into_cached(&view, log, tried, &mut v2, &mut caches[me]);
                 encode_into_cached(&view, log, tried, &mut v3, &mut caches[me]);
                 encode_into_cached(&view, log, tried, &mut v4, &mut caches[me]);
@@ -2083,6 +2154,22 @@ mod tests {
                     assert!(got + 1e-4 >= hand as f32, "上界が本当の持ち駒を下回る");
                     n_tight += (want == hand) as u32;
                     n_hand += 1;
+                    // v8: 盤上の下界 = 保有数 − 持ち駒の上界、上界 = 保有数 − 持ち駒の下界。本当の盤上の数を挟む
+                    let total = ROLE_TOTAL[i] as f32;
+                    let lo = plane(&v8, E_OPP_BOARD + OB_LO + i)[0] * total;
+                    let hi = plane(&v8, E_OPP_BOARD + OB_HI + i)[0] * total;
+                    for k in [OB_LO, OB_HI] {
+                        let pl = plane(&v8, E_OPP_BOARD + k + i);
+                        assert!(pl.iter().all(|&v| v == pl[0]), "全面に放送");
+                    }
+                    let lo_hand = hand_lo[me][i].min(want);
+                    assert!(lo_hand <= hand, "game {game} {side:?} {role:?}: 持ち駒の下界 {lo_hand} が本当の持ち駒 {hand} を超える");
+                    let board = (hold - hand) as f32;
+                    assert!((lo - (hold - want) as f32).abs() < 1e-4, "game {game} {side:?} {role:?}: 盤上の下界 {lo}");
+                    assert!((hi - (hold - lo_hand) as f32).abs() < 1e-4, "game {game} {side:?} {role:?}: 盤上の上界 {hi}");
+                    assert!(lo <= board + 1e-4 && board <= hi + 1e-4, "game {game} {side:?} {role:?}: {lo} ≤ {board} ≤ {hi}");
+                    n_board_lo += (lo > 0.0) as u32;
+                    n_board_hi += (lo_hand > 0) as u32;
                 }
                 let now = view.move_number;
                 let fresh = |mn: u32| DECAY.powi(now.saturating_sub(mn) as i32);
@@ -2194,6 +2281,11 @@ mod tests {
                         if let Some((i, to)) = victim {
                             caps[me].push((i, to));
                             losts[opp].push((i, to, mn));
+                            hand_lo[opp][i] += 1;
+                        } else {
+                            for n in &mut hand_lo[opp] {
+                                *n = n.saturating_sub(1);
+                            }
                         }
                         turns[me].push((std::mem::take(&mut cur), mn));
                     }
@@ -2207,6 +2299,8 @@ mod tests {
         );
         assert!(n_fouls > 0 && n_checked > 0 && n_king > 0 && n_tight < n_hand, "検査が空振りしている");
         assert!(n_cap > 0 && n_lost > 0 && n_pawn_file > 0, "v5 の検査が空振りしている");
+        println!("v8: 盤上の下界が 0 より大きい {n_board_lo}/{n_hand}・上界が保有数より小さい {n_board_hi}/{n_hand}");
+        assert!(n_board_lo > 0 && n_board_hi > 0, "v8 の盤上の下界・上界の検査が空振りしている");
     }
 
     /// ランダム対局の全局面で値域が壊れない（NaN・無限大・負値が出ない）

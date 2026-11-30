@@ -138,6 +138,10 @@ fn layout() -> Vec<Spec> {
     add(e::D_KING, G_FACT, "相手玉がいうるマス".into(), Unit::Board);
     add(e::E_KING_TIGHT, G_FACT, "相手玉がいうるマス（締めた版）".into(), Unit::Board);
     add(e::E_KING_TIGHT4, G_FACT, "相手玉がいうるマス（締めた版・規則4込み）".into(), Unit::Board);
+    add(e::E_HOME_KNIGHT, G_FACT, "相手の2一の桂がいうる枠の中のマス".into(), Unit::Board);
+    add(e::E_HOME_KNIGHT + 1, G_FACT, "相手の8一の桂がいうる枠の中のマス".into(), Unit::Board);
+    add(e::E_HOME_KNIGHT + 2, G_FACT, "相手の2一の桂が枠の外かもしれない（出た・取った）".into(), Unit::Flag);
+    add(e::E_HOME_KNIGHT + 3, G_FACT, "相手の8一の桂が枠の外かもしれない（出た・取った）".into(), Unit::Flag);
     add(e::D_PAWN, G_FACT, "動けないと確定した相手の歩".into(), Unit::Board);
     // 相手に位置が伝わっている自駒
     add(e::E_EXPOSED, G_OWN, "相手に伝わっている自駒: 駒を取ったまま動いていない（鮮度）".into(), Unit::Board);
@@ -280,7 +284,7 @@ mod tests {
                 "king_fouls" => "v4",
                 "lost_fresh" | "lost_roles" | "cap_roles" | "pawn_files" => "v5",
                 "ray_hits" => "v7",
-                "drop_fouls" | "king_tight4" => "v8",
+                "drop_fouls" | "king_tight4" | "home_knights" => "v8",
                 _ => "v6",
             };
             for i in start..start + n {

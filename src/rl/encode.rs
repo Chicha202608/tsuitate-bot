@@ -186,8 +186,15 @@ pub(crate) const DF_PAST: usize = 1;
 // 規則 1〜3 で読んでいるので変えず、別の1枚に置く。この組を使うネットは 124番と元の候補の 89番を読まない
 // （tsuitate-nn の `--king-tight4-planes`）。履歴が欠けたときに上界へ戻すのは 124番と同じ
 pub(crate) const E_KING_TIGHT4: usize = E_DROP_FOUL + 2; // 1: 相手玉がいうるマス（締めた版の規則 4 込み）
-/// エンコーダ v8 のプレーン数（v7 + 歩以外の打ちの反則 2枚 + 締めた相手玉の候補の規則 4 込み 1枚）
-pub const NUM_PLANES_V8: usize = E_KING_TIGHT4 + 1;
+// v8 の3組目: 相手の初期配置の桂の居場所（`rl::home_knight`）。2一の桂は {2一, 1三, 3三, 2五, 4五}（8一の桂は
+// {8一, 9三, 7三, 8五, 6五}）を出るには 2五・4五から 1七・3七・5七（9七・7七・5七）へ跳ぶしかなく、跳んだ先に自駒が
+// いれば駒を取られたと観測に出る。そこで相手の手番ごとに桂が跳べたマスを追い、枠の中でいうるマスと「枠を出たか、
+// 自分が取ったかもしれない」を持つ。駒を取らない王手が来たとき、王手できる桂の居場所が絞れる（3七玉桂馬狩で 4五に
+// いないと分かったら 2五。docs/rl-deepnash-design.md の v8）。並びは [2一の桂のマス, 8一の桂のマス, 2一の桂が枠の外
+// かもしれない（全面）, 8一の桂が枠の外かもしれない（全面）]。履歴が欠けたら上界（枠の中の自駒のいないマスと、枠の外 = 1）
+pub(crate) const E_HOME_KNIGHT: usize = E_KING_TIGHT4 + 1; // 4: 初期配置の桂がいうる枠の中のマス ×2・枠の外かもしれない ×2
+/// エンコーダ v8 のプレーン数（v7 + 歩以外の打ちの反則 2枚 + 締めた相手玉の候補の規則 4 込み 1枚 + 初期配置の桂の居場所 4枚）
+pub const NUM_PLANES_V8: usize = E_HOME_KNIGHT + 4;
 /// `drop_fouls` を使うネットが読まない v1 のプレーン（歩以外の打ち先 6駒種。[今の手番, 過去の手番]）。
 /// tsuitate-nn の `model.DROPPABLE_PLANES` の `drop_roles` / `past_drop_roles` と同じ
 pub const DROP_ROLE_PLANES: [[usize; 6]; 2] = {
@@ -201,7 +208,7 @@ pub const DROP_ROLE_PLANES: [[usize; 6]; 2] = {
     out
 };
 /// v3 以降で足したプレーンの組（名前, 先頭のプレーン, 枚数）。tsuitate-nn の `model.EXTRA_PLANES` と同じ
-pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 17] = [
+pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 18] = [
     ("opp_hand", E_HAND, 7),
     ("opp_fouls", E_FOUL, 3),
     ("king_fouls", E_KING_FOUL, 1),
@@ -219,6 +226,7 @@ pub const EXTRA_PLANE_GROUPS: [(&str, usize, usize); 17] = [
     ("ray_hits", E_RAY_HIT, 8),
     ("drop_fouls", E_DROP_FOUL, 2),
     ("king_tight4", E_KING_TIGHT4, 1),
+    ("home_knights", E_HOME_KNIGHT, 4),
 ];
 
 /// プレーン数 → 観測の長さ。対応するエンコーダが無いプレーン数は None
@@ -312,6 +320,24 @@ pub(crate) fn moves_contiguous(log: &ObservationLog, now: u32) -> bool {
             None => true,
             Some(last) => last == now || last + 1 == now,
         }
+}
+
+/// 最後の受理手についての王手の通知が、視界の「王手中か」と合っているか。相手の手の直後の王手の通知が無いことを
+/// 「王手でなかった」と読む推論（`rl::home_knight`）は、通知だけが欠けたログでは真実を落とす。受理手の手数も自駒も
+/// 合うので [`moves_contiguous`] では見つからない。最後の受理手ぶんは視界と突き合わせられるので、食い違えば使わない
+/// （それより前の通知だけの欠けは見分けられない。同じ接続では着手 → 王手の順に届き、再接続は `resume::reconcile` が
+/// 視界から作り直すので、通常の経路では出ない形）
+pub(crate) fn check_notice_matches(log: &ObservationLog, color: Color, you_in_check: bool) -> bool {
+    let events = log.events();
+    let last = events.iter().rposition(|e| matches!(e, Observation::MyMove { .. } | Observation::OpponentMoved { .. }));
+    let logged = match last {
+        Some(i) if matches!(events[i], Observation::OpponentMoved { .. }) => {
+            matches!(events.get(i + 1), Some(Observation::Check { in_check }) if *in_check == color)
+        }
+        // 自分の手が受理された直後・初期局面では、自玉に王手はかかっていない
+        _ => false,
+    };
+    logged == you_in_check
 }
 
 struct Planes<'a> {
@@ -424,7 +450,7 @@ const LINE_DIRS: [(i8, i8); 8] = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1
 /// `NUM_PLANES_V5 * 81` は v5（v4 の後ろに取った駒・取られた駒の一覧）、`NUM_PLANES_V6 * 81` は v6
 /// （v5 の後ろに、締めた相手玉の候補・王手からの手数・逃げた王手駒の候補・自駒の利き・自玉の筋・相手の手数の合計・
 /// 相手に位置が伝わっている自駒）、`NUM_PLANES_V7 * 81` は v7（v6 の後ろに飛び駒の線の先の確定駒）、
-/// `NUM_PLANES_V8 * 81` は v8（v7 の後ろに歩以外の打ちの反則・締めた相手玉の候補の規則 4 込み）
+/// `NUM_PLANES_V8 * 81` は v8（v7 の後ろに歩以外の打ちの反則・締めた相手玉の候補の規則 4 込み・初期配置の桂の居場所）
 pub fn encode_into(
     view: &PlayerView,
     log: &ObservationLog,
@@ -804,6 +830,35 @@ pub fn encode_into_cached(
                         for &k in tight_planes {
                             p.set(k, c, 1.0);
                         }
+                    }
+                }
+            }
+        }
+        // 初期配置の桂の居場所（v8）。相手の手の欠け・自駒の食い違い・最後の相手の手の王手の通知の欠けがあれば上界
+        if v8 {
+            let knights = (!history_broken
+                && moves_contiguous(log, now)
+                && check_notice_matches(log, color, view.you_in_check))
+                .then(|| crate::rl::home_knight::home_knights(color, log))
+                .flatten();
+            for j in 0..2 {
+                match &knights {
+                    Some(ks) => {
+                        for &s in &ks[j].squares {
+                            p.set(E_HOME_KNIGHT + j, normalize(s, color), 1.0);
+                        }
+                        if ks[j].maybe_outside() {
+                            p.fill(E_HOME_KNIGHT + 2 + j, 1.0);
+                        }
+                    }
+                    None => {
+                        for &s in &crate::rl::home_knight::HOME_SETS[j] {
+                            let real = normalize(s, color);
+                            if board.piece_at(real).is_none() {
+                                p.set(E_HOME_KNIGHT + j, real, 1.0);
+                            }
+                        }
+                        p.fill(E_HOME_KNIGHT + 2 + j, 1.0);
                     }
                 }
             }
@@ -1721,6 +1776,15 @@ mod tests {
                             marks[k] += (want > 0.0) as u32;
                         }
                     }
+                    // 初期配置の桂の居場所は `home_knights` をそのまま書いたもの（正規化座標のマス）
+                    let ks = crate::rl::home_knight::home_knights(s, log).expect("審判のログは自駒と食い違わない");
+                    for j in 0..2 {
+                        let want: Vec<f32> =
+                            (0..81).map(|i| ks[j].squares.contains(&index_square(i)) as u8 as f32).collect();
+                        assert_eq!(plane(&v8, E_HOME_KNIGHT + j), &want[..], "game {game} {s:?}: 桂 {j}");
+                        let out = ks[j].maybe_outside() as u8 as f32;
+                        assert!(plane(&v8, E_HOME_KNIGHT + 2 + j).iter().all(|&v| v == out), "game {game} {s:?}: 桂 {j}");
+                    }
                 }
                 let view = referee.view(side, [0, 0], game);
                 // 局面列が現行マスクの更新で変わらないよう v3 で作る（上の v6 の検査と同じ。下の件数の assert が
@@ -1817,6 +1881,14 @@ mod tests {
             assert_eq!(t, upper, "{name}: 上界へ戻る");
             let v8 = encode_planes(NUM_PLANES_V8, &view, &log, &HashSet::new());
             assert_eq!(plane(&v8, E_KING_TIGHT4), &upper[..], "{name}: 規則 4 込みの候補も上界へ戻る");
+            // 初期配置の桂の居場所も上界（枠の中の自駒のいないマス・枠の外かもしれない）へ戻る
+            for j in 0..2 {
+                let want: Vec<f32> = (0..81)
+                    .map(|i| (crate::rl::home_knight::HOME_SETS[j].contains(&index_square(i)) && upper[i] > 0.0) as u8 as f32)
+                    .collect();
+                assert_eq!(plane(&v8, E_HOME_KNIGHT + j), &want[..], "{name}: 桂 {j} の枠が上界へ戻る");
+                assert!(plane(&v8, E_HOME_KNIGHT + 2 + j).iter().all(|&v| v == 1.0), "{name}: 桂 {j} は枠の外かもしれない");
+            }
         }
         // 受理手の手数を適用前の値（初手が 1。〜2026-11-24 の webhook のセッションの規約）で付けたログは、欠けていない:
         // 締めた候補は審判の規約のログと同じ。途中が欠ければ、この規約でも上界へ戻る

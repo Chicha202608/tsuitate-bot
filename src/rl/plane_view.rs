@@ -14,7 +14,7 @@ use crate::protocol::PlayerView;
 use crate::rl::action::{index_square, normalize};
 use crate::rl::encode::{
     self as e, HISTORY_MOVES, NUM_PLANES, NUM_PLANES_DEDUCED, NUM_PLANES_V3, NUM_PLANES_V4, NUM_PLANES_V5, NUM_PLANES_V6,
-    NUM_PLANES_V7,
+    NUM_PLANES_V7, NUM_PLANES_V8,
 };
 use crate::selfplay::{MAX_FOULS, MAX_PLIES};
 
@@ -32,7 +32,7 @@ pub struct PlaneView {
     /// 組の見出し
     pub group: &'static str,
     pub label: String,
-    /// 足したエンコーダの版（"v1"〜"v7"）
+    /// 足したエンコーダの版（"v1"〜"v8"）
     pub version: &'static str,
     /// 全面に同じ値を入れるプレーンなら、その値
     pub scalar: Option<f32>,
@@ -125,6 +125,8 @@ fn layout() -> Vec<Spec> {
     for (i, label) in foul_parts(e::P_PAST_FOUL, "過去") {
         add(i, G_FOUL, format!("{label}（鮮度）"), Unit::Board);
     }
+    add(e::E_DROP_FOUL + e::DF_NOW, G_FOUL, "今の手番の反則: 歩以外の打ち先（駒種をまとめた版）".into(), Unit::Board);
+    add(e::E_DROP_FOUL + e::DF_PAST, G_FOUL, "過去の反則: 歩以外の打ち先（駒種をまとめた版・鮮度）".into(), Unit::Board);
     add(e::E_KING_FOUL, G_FOUL, "自玉の移動で反則したマス（鮮度）".into(), Unit::Board);
     // 王手と確定事実
     add(e::P_CHECKED_KING, G_FACT, "王手されたときの自玉の位置（鮮度）".into(), Unit::Board);
@@ -135,6 +137,7 @@ fn layout() -> Vec<Spec> {
     add(e::E_CHECKER_MEMO, G_FACT, "逃げた王手駒がいたかもしれないマス（鮮度÷候補数）".into(), Unit::Board);
     add(e::D_KING, G_FACT, "相手玉がいうるマス".into(), Unit::Board);
     add(e::E_KING_TIGHT, G_FACT, "相手玉がいうるマス（締めた版）".into(), Unit::Board);
+    add(e::E_KING_TIGHT4, G_FACT, "相手玉がいうるマス（締めた版・規則4込み）".into(), Unit::Board);
     add(e::D_PAWN, G_FACT, "動けないと確定した相手の歩".into(), Unit::Board);
     // 相手に位置が伝わっている自駒
     add(e::E_EXPOSED, G_OWN, "相手に伝わっている自駒: 駒を取ったまま動いていない（鮮度）".into(), Unit::Board);
@@ -198,7 +201,8 @@ fn version_of(index: usize) -> &'static str {
         i if i < NUM_PLANES_V4 => "v4",
         i if i < NUM_PLANES_V5 => "v5",
         i if i < NUM_PLANES_V6 => "v6",
-        _ => "v7",
+        i if i < NUM_PLANES_V7 => "v7",
+        _ => "v8",
     }
 }
 
@@ -222,10 +226,10 @@ fn note_of(unit: Unit, v: f32) -> Option<String> {
     }
 }
 
-/// `view` の側の観測から作った入力（エンコーダ v7 の全プレーン）を、表示する順に返す
+/// `view` の側の観測から作った入力（エンコーダ v8 の全プレーン）を、表示する順に返す
 pub fn plane_views(view: &PlayerView, log: &ObservationLog, foul_tried: &HashSet<String>) -> Vec<PlaneView> {
     let color = view.your_color;
-    let buf = e::encode_planes(NUM_PLANES_V7, view, log, foul_tried);
+    let buf = e::encode_planes(NUM_PLANES_V8, view, log, foul_tried);
     // マス番号（正規化済み）→ 実際のマス。`normalize` は自分自身が逆変換
     let square = |i: usize| make_usi_square(normalize(index_square(i), color));
     layout()
@@ -268,7 +272,7 @@ mod tests {
     fn 見出しは全部のプレーンをちょうど1回ずつ覆う() {
         let mut seen: Vec<usize> = layout().iter().map(|s| s.index).collect();
         seen.sort();
-        assert_eq!(seen, (0..NUM_PLANES_V7).collect::<Vec<_>>());
+        assert_eq!(seen, (0..NUM_PLANES_V8).collect::<Vec<_>>());
         // 版の境目は v3 以降の組の並びと合う
         for (name, start, n) in EXTRA_PLANE_GROUPS {
             let want = match name {
@@ -276,6 +280,7 @@ mod tests {
                 "king_fouls" => "v4",
                 "lost_fresh" | "lost_roles" | "cap_roles" | "pawn_files" => "v5",
                 "ray_hits" => "v7",
+                "drop_fouls" | "king_tight4" => "v8",
                 _ => "v6",
             };
             for i in start..start + n {
@@ -299,7 +304,7 @@ mod tests {
             for me in [Color::Sente, Color::Gote] {
                 let view = make_view(&rep.pos, me, &rep.fouls);
                 let log = &rep.logs[side_idx(me)];
-                let buf = e::encode_planes(NUM_PLANES_V7, &view, log, &none);
+                let buf = e::encode_planes(NUM_PLANES_V8, &view, log, &none);
                 for spec in &specs {
                     let plane = &buf[spec.index * 81..(spec.index + 1) * 81];
                     if !matches!(spec.unit, Unit::Board) {
@@ -312,7 +317,7 @@ mod tests {
                     }
                 }
                 let views = plane_views(&view, log, &none);
-                assert_eq!(views.len(), NUM_PLANES_V7);
+                assert_eq!(views.len(), NUM_PLANES_V8);
                 let at = |index: usize| views.iter().find(|v| v.index == Some(index)).unwrap();
                 // 自玉のプレーンは自玉のマス1つだけ
                 let king_role = e::ROLES.iter().position(|r| *r == Role::King).unwrap();

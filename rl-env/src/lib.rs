@@ -18,8 +18,8 @@ use std::sync::Arc;
 use tsuitate_bot::protocol::Color;
 use tsuitate_bot::rl::action::NUM_ACTIONS;
 use tsuitate_bot::rl::encode::{
-    EXTRA_PLANE_GROUPS, NUM_PLANES, NUM_PLANES_DEDUCED, NUM_PLANES_V3, NUM_PLANES_V4, NUM_PLANES_V5, NUM_PLANES_V6,
-    NUM_PLANES_V7, OBS_LEN, obs_len,
+    DROP_ROLE_PLANES, EXTRA_PLANE_GROUPS, NUM_PLANES, NUM_PLANES_DEDUCED, NUM_PLANES_V3, NUM_PLANES_V4, NUM_PLANES_V5, NUM_PLANES_V6,
+    NUM_PLANES_V7, NUM_PLANES_V8, OBS_LEN, obs_len,
 };
 use tsuitate_bot::rl::env::{EnvGame, ForcedStats, GUARD_RADII, KING_ESCAPE_NAMES, OppNoise, Outcome, SpeedSum, StyleStats};
 use tsuitate_bot::rl::forced::{ForcedBook, ForcedSides};
@@ -320,7 +320,8 @@ impl VecEnv {
                  {NUM_PLANES_V4}（v4 = v3 ＋玉の移動で反則したマス）・\
                  {NUM_PLANES_V5}（v5 = v4 ＋取った駒・取られた駒の一覧）・\
                  {NUM_PLANES_V6}（v6 = v5 ＋締めた相手玉の候補・王手からの手数・逃げた王手駒の候補・自駒の利き・自玉の筋・相手の手数の合計・相手に位置が伝わっている自駒）・\
-                 {NUM_PLANES_V7}（v7 = v6 ＋飛び駒の線の先の確定駒）\
+                 {NUM_PLANES_V7}（v7 = v6 ＋飛び駒の線の先の確定駒）・\
+                 {NUM_PLANES_V8}（v8 = v7 ＋歩以外の打ちの反則を駒種でまとめたもの・締めた相手玉の候補の規則4込み）\
                  のどれか（{planes}）"
             )));
         }
@@ -1062,12 +1063,15 @@ fn tsuitate_rl(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("NUM_PLANES_V5", NUM_PLANES_V5)?;
     m.add("NUM_PLANES_V6", NUM_PLANES_V6)?;
     m.add("NUM_PLANES_V7", NUM_PLANES_V7)?;
+    m.add("NUM_PLANES_V8", NUM_PLANES_V8)?;
     // v3 以降で足したプレーンの組 {名前: (先頭, 枚数)}。tsuitate-nn の model.EXTRA_PLANES との照合用
     let groups = PyDict::new(m.py());
     for (name, start, len) in EXTRA_PLANE_GROUPS {
         groups.set_item(name, (start, len))?;
     }
     m.add("EXTRA_PLANE_GROUPS", groups)?;
+    // `drop_fouls` を使うネットが読まない v1 のプレーン [今の手番, 過去の手番]（tsuitate-nn の model.DROPPABLE_PLANES との照合用）
+    m.add("DROP_ROLE_PLANES", DROP_ROLE_PLANES.map(|g| g.to_vec()).to_vec())?;
     // 局の信号の名前（`VecEnv.signals()` の最後の軸の並び。tsuitate-nn の rnad/shaping.py が名前で引く）
     m.add("SIGNAL_NAMES", SIGNAL_NAMES.to_vec())?;
     m.add("MOVE_CLASS_NAMES", MOVE_CLASS_NAMES.to_vec())?;

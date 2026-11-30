@@ -182,7 +182,7 @@ pub(crate) const E_DROP_FOUL: usize = NUM_PLANES_V7; // 2: 歩以外の打ちの
 pub(crate) const DF_NOW: usize = 0;
 pub(crate) const DF_PAST: usize = 1;
 // v8 のもう1組: 締めた相手玉の候補に規則 4（今の手番の反則で相手の駒がいると確定したマスから、直前の相手の1手を
-// 計算し直す。`KingCandidatesTight::latest`、PR #186）を足した版。v6 の `king_tight`（124番）は学習済みのネットが
+// 計算し直す。`KingCandidatesTight::RULE_FOUL_OCC`、PR #186）を足した版。v6 の `king_tight`（124番）は学習済みのネットが
 // 規則 1〜3 で読んでいるので変えず、別の1枚に置く。この組を使うネットは 124番と元の候補の 89番を読まない
 // （tsuitate-nn の `--king-tight4-planes`）。履歴が欠けたときに上界へ戻すのは 124番と同じ
 pub(crate) const E_KING_TIGHT4: usize = E_DROP_FOUL + 2; // 1: 相手玉がいうるマス（締めた版の規則 4 込み）
@@ -383,10 +383,16 @@ impl DeducedCache {
         tight.candidates(log, &locked)
     }
 
-    /// `tight_candidates` の規則 4 込み（`KingCandidatesTight::latest`。v8 の `E_KING_TIGHT4`）
+    /// `tight_candidates` の規則 4 込み（v8 の `E_KING_TIGHT4`）。**規則 1〜4 を名指しで渡す**: `KingCandidatesTight::latest`
+    /// （`RULES_ALL`）は規則を足すたびに増えるので、それで作ると学習済みの v8 のネットが読む 152番の中身が後から変わる
+    /// （`new` を規則 1〜3 に固定してあるのと同じ理由）。次の規則は次のエンコーダの版で別のプレーンに置く
     pub(crate) fn tight4_candidates(&mut self, color: Color, log: &ObservationLog) -> std::collections::BTreeSet<Coord> {
+        const RULES_V8: u8 = KingCandidatesTight::RULE_CAPTURE
+            | KingCandidatesTight::RULE_CHECK
+            | KingCandidatesTight::RULE_MOVED
+            | KingCandidatesTight::RULE_FOUL_OCC;
         let locked = self.advance(color, log).1.result();
-        let tight = self.tight4.get_or_insert_with(|| KingCandidatesTight::latest(color));
+        let tight = self.tight4.get_or_insert_with(|| KingCandidatesTight::with_rules(color, RULES_V8));
         tight.advance(log);
         tight.candidates(log, &locked)
     }

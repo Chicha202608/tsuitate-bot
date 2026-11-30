@@ -326,6 +326,121 @@ mod tests {
         assert!(ks[0].squares.is_empty() && ks[0].captured && !ks[0].left, "{:?}", ks[0]);
     }
 
+    /// 王手の通知だけが欠けたログ: `home_knights` は「王手でなかった」と読んで王手している桂のマスを落とすので、
+    /// エンコーダは視界の王手中と突き合わせて上界へ戻す（受理手の手数も自駒も合うので、ほかの欠けの判定では見つからない）
+    #[test]
+    fn 王手の通知が欠けたログではプレーンは上界へ戻る() {
+        use crate::rl::encode::{E_HOME_KNIGHT, NUM_PLANES_V8, check_notice_matches, encode_planes, moves_contiguous};
+        let mut r = Referee::new();
+        for m in ["3g3f", "1c1d", "5i4h", "2a1c", "4g4f", "9c9d", "4h3g", "1c2e"] {
+            assert_eq!(r.step(m, 0), StepResult::Accepted, "{m}");
+        }
+        let side = Color::Sente;
+        let view = r.view(side, [0, 0], 0);
+        assert!(view.you_in_check);
+        let full = r.log(side);
+        // 先手は正規化 = 実座標。プレーン k のマス s の値
+        let at = |v: &[f32], k: usize, s: &str| v[(E_HOME_KNIGHT + k) * 81 + crate::rl::action::square_index(sq(s))];
+        let outside = |v: &[f32], j: usize| v[(E_HOME_KNIGHT + 2 + j) * 81..(E_HOME_KNIGHT + 3 + j) * 81].to_vec();
+        // 欠けていないログ: 2五は候補に残り、枠の中と決まる（出口の 1七・3七は自駒）
+        assert!(check_notice_matches(full, side, view.you_in_check));
+        let v = encode_planes(NUM_PLANES_V8, &view, full, &HashSet::new());
+        assert_eq!(at(&v, 0, "2e"), 1.0);
+        assert!(outside(&v, 0).iter().all(|&x| x == 0.0));
+        // 最後の王手の通知だけを落とす
+        let mut lost = ObservationLog::default();
+        for e in full.events() {
+            if !matches!(e, Observation::Check { .. }) {
+                lost.record(e.clone());
+            }
+        }
+        assert_eq!(lost.events().len() + 1, full.events().len());
+        assert!(moves_contiguous(&lost, view.move_number), "受理手は欠けていない");
+        assert!(!check_notice_matches(&lost, side, view.you_in_check));
+        let ks = home_knights(side, &lost).unwrap();
+        assert!(!ks[0].squares.contains(&sq("2e")), "通知が無いと 2五を落とす（だからエンコーダ側で使わない）");
+        let v = encode_planes(NUM_PLANES_V8, &view, &lost, &HashSet::new());
+        for s in ["2a", "1c", "3c", "2e", "4e"] {
+            assert_eq!(at(&v, 0, s), 1.0, "{s}");
+        }
+        assert!(outside(&v, 0).iter().all(|&x| x == 1.0));
+    }
+
+    /// `steps_back` は下界: 駒のない盤で、出口（7段目）に跳んだ桂（成・不成の両方）が6段目より上の各マスへ届く最少の
+    /// 相手の手数を幅優先で数え、それと一致する（小さすぎれば絞れず、大きすぎれば取った桂を落とす）
+    #[test]
+    fn 枠を出た桂が戻る手数の下界は盤上の最短と一致する() {
+        use std::collections::{HashMap, VecDeque};
+        // 相手の金の動き（正規化座標。前 = 段が増える向き）
+        const GOLD: [(i8, i8); 6] = [(0, 1), (-1, 1), (1, 1), (-1, 0), (1, 0), (0, -1)];
+        let on_board = |t: Coord| (1..=9).contains(&t.file) && (1..=9).contains(&t.rank);
+        for j in 0..2 {
+            let exits: [i8; 3] = if j == 0 { [1, 3, 5] } else { [9, 7, 5] };
+            // (マス, 成っているか) → 手数
+            let mut dist: HashMap<(Coord, bool), u8> = HashMap::new();
+            let mut queue = VecDeque::new();
+            for f in exits {
+                for promoted in [false, true] {
+                    dist.insert((c(f, 7), promoted), 0);
+                    queue.push_back((c(f, 7), promoted));
+                }
+            }
+            while let Some((s, promoted)) = queue.pop_front() {
+                let d = dist[&(s, promoted)];
+                let next: Vec<(Coord, bool)> = if promoted {
+                    GOLD.iter().map(|(df, dr)| (c(s.file + df, s.rank + dr), true)).collect()
+                } else {
+                    // 7段目からの跳び先は9段目で、成るしかない
+                    knight_targets(s).map(|t| (t, true)).collect()
+                };
+                for n in next {
+                    if on_board(n.0) && !dist.contains_key(&n) {
+                        dist.insert(n, d + 1);
+                        queue.push_back(n);
+                    }
+                }
+            }
+            for rank in 1..=6 {
+                for file in 1..=9 {
+                    let t = c(file, rank);
+                    assert_eq!(steps_back(j, t), dist[&(t, true)], "桂 {j} が {t:?} へ戻る手数");
+                    assert!(steps_back(j, t) <= OUT_CAP);
+                }
+            }
+        }
+    }
+
+    /// 枠を出てからの手数で絞る: 2一の桂が 3七へ成り込んだ直後に 8五で桂を取ったら、それは 8一の桂と決まる（成桂は
+    /// 8五まで5手かかる）。その成桂が 3六・3五・2五と3手で戻ってきたのを取ったら、2一の桂も盤から消えたと決まる
+    #[test]
+    fn 枠を出た成桂は手数が足りるマスで取ったときだけ候補になる() {
+        let mut r = Referee::new();
+        let step = |r: &mut Referee, moves: &[&str]| {
+            for m in moves {
+                assert_eq!(r.step(m, 0), StepResult::Accepted, "{m}");
+            }
+        };
+        step(
+            &mut r,
+            &[
+                "2g2f", "3c3d", "8g8f", "2a3c", "9g9f", "7c7d", "9f9e", "8a7c", "4i5h", "3c4e", "6i6h", "7c8e", "9i9h",
+                "4e3g+",
+            ],
+        );
+        let ks = home_knights(Color::Sente, r.log(Color::Sente)).unwrap();
+        assert!(ks[0].left && !ks[0].captured, "{:?}", ks[0]);
+        // 8五の桂を取る。2一の桂は枠を出たかもしれないが、出てから 0 手なので 8五にはいない
+        step(&mut r, &["8f8e"]);
+        let ks = home_knights(Color::Sente, r.log(Color::Sente)).unwrap();
+        assert!(ks[1].squares.is_empty() && ks[1].captured && !ks[1].left, "{:?}", ks[1]);
+        assert!(ks[0].left && !ks[0].captured, "{:?}", ks[0]);
+        // 成桂が 3六 → 3五 → 2五 と戻り（出てから3手）、2六の歩で取る
+        step(&mut r, &["3g3f", "9h9g", "3f3e", "9g9f", "3e2e", "2f2e"]);
+        let ks = home_knights(Color::Sente, r.log(Color::Sente)).unwrap();
+        assert!(ks[0].squares.is_empty() && ks[0].captured && !ks[0].left, "{:?}", ks[0]);
+        assert!(ks[1].squares.is_empty() && ks[1].captured && !ks[1].left, "{:?}", ks[1]);
+    }
+
     /// 健全性: 自己対局で、真の初期配置の桂（取られていなければ）は、`squares` にいるか `maybe_outside` が立っている。
     /// 自分が取った（盤から消えた）なら `captured` が立っている
     #[test]

@@ -322,6 +322,24 @@ pub(crate) fn moves_contiguous(log: &ObservationLog, now: u32) -> bool {
         }
 }
 
+/// 最後の受理手についての王手の通知が、視界の「王手中か」と合っているか。相手の手の直後の王手の通知が無いことを
+/// 「王手でなかった」と読む推論（`rl::home_knight`）は、通知だけが欠けたログでは真実を落とす。受理手の手数も自駒も
+/// 合うので [`moves_contiguous`] では見つからない。最後の受理手ぶんは視界と突き合わせられるので、食い違えば使わない
+/// （それより前の通知だけの欠けは見分けられない。同じ接続では着手 → 王手の順に届き、再接続は `resume::reconcile` が
+/// 視界から作り直すので、通常の経路では出ない形）
+pub(crate) fn check_notice_matches(log: &ObservationLog, color: Color, you_in_check: bool) -> bool {
+    let events = log.events();
+    let last = events.iter().rposition(|e| matches!(e, Observation::MyMove { .. } | Observation::OpponentMoved { .. }));
+    let logged = match last {
+        Some(i) if matches!(events[i], Observation::OpponentMoved { .. }) => {
+            matches!(events.get(i + 1), Some(Observation::Check { in_check }) if *in_check == color)
+        }
+        // 自分の手が受理された直後・初期局面では、自玉に王手はかかっていない
+        _ => false,
+    };
+    logged == you_in_check
+}
+
 struct Planes<'a> {
     buf: &'a mut [f32],
     color: Color,
@@ -816,9 +834,11 @@ pub fn encode_into_cached(
                 }
             }
         }
-        // 初期配置の桂の居場所（v8）。相手の手の欠け・自駒の食い違いがあれば上界
+        // 初期配置の桂の居場所（v8）。相手の手の欠け・自駒の食い違い・最後の相手の手の王手の通知の欠けがあれば上界
         if v8 {
-            let knights = (!history_broken && moves_contiguous(log, now))
+            let knights = (!history_broken
+                && moves_contiguous(log, now)
+                && check_notice_matches(log, color, view.you_in_check))
                 .then(|| crate::rl::home_knight::home_knights(color, log))
                 .flatten();
             for j in 0..2 {

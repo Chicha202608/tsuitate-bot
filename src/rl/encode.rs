@@ -1723,6 +1723,8 @@ mod tests {
                     }
                 }
                 let view = referee.view(side, [0, 0], game);
+                // 局面列が現行マスクの更新で変わらないよう v3 で作る（上の v6 の検査と同じ。下の件数の assert が
+                // マスクの版を上げただけで落ちないようにする）
                 let mask = crate::rl::action::legal_mask_with_version(
                     &view, referee.log(side), referee.foul_tried(side), 3,
                 );
@@ -1764,6 +1766,8 @@ mod tests {
             marks[0], marks[1]
         );
         assert!(fouls > 0 && checked > 0 && marks.iter().all(|&m| m > 0), "v8 の検査が空振りしている");
+        // 規則 4 が1回も効かないと、152番の検査は 124番の写しでも通ってしまう
+        assert!(narrower > 0, "規則 4 で候補が1マスも外れていない（152番の検査が空振りしている）");
     }
 
     /// 履歴が欠けたログ（再起動後の復帰対局の空ログ・途中の相手の手の取りこぼし）では、締めた相手玉の候補は

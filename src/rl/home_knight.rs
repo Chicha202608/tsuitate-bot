@@ -19,9 +19,10 @@
 //!   盤から消えた。相手が打った桂は、自分の桂（成桂を含む）を取られたことがあるときだけありうる（打った桂は盤上の
 //!   どこへでも置けるので、それ以後は「どちらの桂か」を決めない）。2つの枠は重ならないので、枠を出たかもしれない桂が
 //!   いなければ、取った枠の桂だと決まる。成桂は金と同じに動けて枠へ戻れるし、取ると桂と通知されるので、
-//!   枠を出たかもしれない桂はどのマスで取っても候補に数える
+//!   枠を出たかもしれない桂も候補に数える。ただし枠を出てからの相手の手数で届くマスに限る（[`steps_back`]）
 //!
-//! 状態は桂1枚ごとに「(桂の居場所, 枠の2つの歩がまだ初期配置にいるか)」のありうる組の集合で持つ（高々 7×4 通り）。
+//! 状態は桂1枚ごとに「(桂の居場所, 枠の2つの歩がまだ初期配置にいるか)」のありうる組の集合で持つ（居場所は枠の5マス・
+//! 枠を出てからの手数・取られた）。
 use std::collections::HashSet;
 
 use crate::board::{Coord, parse_usi_square};
@@ -55,13 +56,28 @@ fn attacks_king(s: Coord, king: Coord) -> bool {
     knight_targets(s).any(|t| t == king)
 }
 
+/// 枠を出てからの相手の手数をここで数えるのをやめる（どのマスへも届きうる手数）
+const OUT_CAP: u8 = 12;
+
+/// 枠を出た桂が `t` にいるまでに、枠を出てから要る相手の手数の下界。桂は枠の 2五・4五 から7段目へ跳んで出るので、
+/// 出た直後は7段目の出口（2一の桂は 1七・3七・5七、8一の桂は 9七・7七・5七）にいる。6段目より上へ戻れるのは成桂だけで、
+/// 成桂（金の動き）が段を戻れるのは真後ろへ1段ずつ、筋を変えるのも1手に1筋なので、`(7 − 段) + 出口からの筋の差` 手は要る
+fn steps_back(j: usize, t: Coord) -> u8 {
+    if t.rank >= 7 {
+        return 0;
+    }
+    let exits: [i8; 3] = if j == 0 { [1, 3, 5] } else { [9, 7, 5] };
+    let side = exits.iter().map(|e| (t.file - e).abs()).min().unwrap_or(0);
+    ((7 - t.rank) + side) as u8
+}
+
 /// 桂の居場所
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Pos {
     /// 枠の中のマス
     At(Coord),
-    /// 枠を出た（盤上のどこか。成桂を含む）
-    Out,
+    /// 枠を出た（盤上のどこか。成桂を含む）。数は枠を出てからの相手の手数（`OUT_CAP` で頭打ち）
+    Out(u8),
     /// 自分が取った
     Gone,
 }
@@ -127,6 +143,12 @@ pub fn home_knights(color: Color, log: &ObservationLog) -> Option<[KnightState; 
                     None => !occ.contains(&t),
                 };
                 for (j, st) in ks.iter_mut().enumerate() {
+                    // 枠を出た桂は、どの駒が動いたかによらず手数を1つ進める（下界なので、その桂が動かなくても数える）
+                    for (p, _) in st.iter_mut() {
+                        if let Pos::Out(k) = p {
+                            *k = (*k + 1).min(OUT_CAP);
+                        }
+                    }
                     let mut next = st.clone(); // 別の駒が動いた
                     for &(pos, pawns) in st.iter() {
                         // 枠の歩が前へ出る
@@ -145,7 +167,7 @@ pub fn home_knights(color: Color, log: &ObservationLog) -> Option<[KnightState; 
                                 if blocked || !can_enter(t) {
                                     continue;
                                 }
-                                let to = if HOME_SETS[j].contains(&t) { Pos::At(t) } else { Pos::Out };
+                                let to = if HOME_SETS[j].contains(&t) { Pos::At(t) } else { Pos::Out(0) };
                                 next.push((to, pawns));
                             }
                         }
@@ -197,9 +219,13 @@ pub fn home_knights(color: Color, log: &ObservationLog) -> Option<[KnightState; 
                     empty.push(to);
                 }
                 if took == Some(Role::Knight) {
-                    let cand: Vec<usize> = (0..2)
-                        .filter(|&j| ks[j].iter().any(|(p, _)| *p == Pos::At(to) || *p == Pos::Out))
-                        .collect();
+                    // 枠を出た桂は、出てからの手数で `to` へ届きうるときだけ数える
+                    let may_be = |j: usize, p: Pos| match p {
+                        Pos::At(s) => s == to,
+                        Pos::Out(k) => k >= steps_back(j, to),
+                        Pos::Gone => false,
+                    };
+                    let cand: Vec<usize> = (0..2).filter(|&j| ks[j].iter().any(|&(p, _)| may_be(j, p))).collect();
                     let sure = cand.len() == 1 && !extra_possible;
                     for &j in &cand {
                         let mut next = Vec::new();
@@ -207,8 +233,8 @@ pub fn home_knights(color: Color, log: &ObservationLog) -> Option<[KnightState; 
                             match pos {
                                 _ if sure => next.push((Pos::Gone, pawns)),
                                 Pos::At(s) if s == to => next.push((Pos::Gone, pawns)),
-                                Pos::Out => {
-                                    next.push((Pos::Out, pawns));
+                                Pos::Out(_) if may_be(j, pos) => {
+                                    next.push((pos, pawns));
                                     next.push((Pos::Gone, pawns));
                                 }
                                 _ => next.push((pos, pawns)),
@@ -258,7 +284,7 @@ pub fn home_knights(color: Color, log: &ObservationLog) -> Option<[KnightState; 
         squares.dedup();
         KnightState {
             squares,
-            left: st.iter().any(|(p, _)| *p == Pos::Out),
+            left: st.iter().any(|(p, _)| matches!(p, Pos::Out(_))),
             captured: st.iter().any(|(p, _)| *p == Pos::Gone),
         }
     }))

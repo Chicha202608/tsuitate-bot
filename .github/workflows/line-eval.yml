@@ -1,0 +1,172 @@
+name: Line eval
+
+# 定跡のラインごとの勝率（bin/line_eval）。各ラインを指す側と相手を games 局ずつ対局させ、
+# ライン側から見た成績の表と、閾値で弾いた定跡ファイルを artifact に置く（docs/rl-opening-diversity.md）。
+# 通常のコード push では走らない。起動は次の2通り:
+#   1. 手動起動: gh workflow run line-eval.yml --ref <ブランチ> -f book=rl_openings_v2.json -f games=40 -f shards=16
+#   2. `.github/ci/line-eval.request.json` を含む push（例は line-eval.request.example.json。キーは inputs と同じ名前で、
+#      省いたキーは既定値。削除の push は何もしない）
+# 弾いた定跡ファイルはコミットしない（artifact を見て、採るならブランチに置き換えてコミットする）
+on:
+  workflow_dispatch:
+    inputs:
+      book:
+        description: "定跡ファイル"
+        required: false
+        default: "rl_openings_v2.json"
+      lines:
+        description: "測るライン: lo..hi（hi は含まない）か 3,17,250 のような添字の並び。空なら全部"
+        required: false
+        default: ""
+      games:
+        description: "1ラインの局数（偶数。先後同数）"
+        required: false
+        default: "40"
+      net:
+        description: "ライン側のネット（ラインの後を指す）"
+        required: false
+        default: "rl_policy:models/rl_scratch7w_v3.bin"
+      opp:
+        description: "相手（既定は第1版の定跡を内蔵した rl_scratch7w_v3）"
+        required: false
+        default: "rl_scratch7w_v3"
+      shards:
+        description: "ランナー数"
+        required: false
+        default: "16"
+      seed:
+        description: "局の seed の元"
+        required: false
+        default: "20261201"
+      threshold:
+        description: "弾く閾値（ライン側の score。引き分け 0.5）"
+        required: false
+        default: "0.35"
+      rule:
+        description: "point = 点推定が閾値未満で弾く / upper = 95% 区間の上端でも閾値未満なら弾く"
+        required: false
+        default: "point"
+      keep_first:
+        description: "弾かない先頭の本数（第1版と同じ部分）"
+        required: false
+        default: "37"
+  push:
+    paths:
+      - ".github/ci/line-eval.request.json"
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.p.outputs.skip }}
+      shards: ${{ steps.p.outputs.shards }}
+      cfg: ${{ steps.p.outputs.cfg }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: p
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUTS: ${{ toJson(github.event.inputs) }}
+        run: |
+          set -euo pipefail
+          req=.github/ci/line-eval.request.json
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            given="$INPUTS"
+          elif [ -f "$req" ]; then
+            given="$(cat "$req")"
+          else
+            echo "skip=true" >> "$GITHUB_OUTPUT"; echo "shards=[0]" >> "$GITHUB_OUTPUT"; echo "cfg={}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 既定値（workflow_dispatch の default と同じ）に与えた値を重ねる。空文字は既定のまま
+          cfg=$(jq -n -c --argjson g "$given" '{
+            book: "rl_openings_v2.json", lines: "", games: "40",
+            net: "rl_policy:models/rl_scratch7w_v3.bin", opp: "rl_scratch7w_v3",
+            shards: "16", seed: "20261201", threshold: "0.35", rule: "point", keep_first: "37"
+          } + ($g | with_entries(select(.value != "" and .value != null) | .value |= tostring))')
+          echo "$cfg"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "cfg=$cfg" >> "$GITHUB_OUTPUT"
+          echo "shards=$(jq -n -c "[range(0; $(jq -r .shards <<<"$cfg"))]")" >> "$GITHUB_OUTPUT"
+
+  eval:
+    needs: plan
+    if: ${{ needs.plan.outputs.skip != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.92.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --bin line_eval
+      - name: Run
+        env:
+          BOOK: ${{ fromJson(needs.plan.outputs.cfg).book }}
+          LINES: ${{ fromJson(needs.plan.outputs.cfg).lines }}
+          GAMES: ${{ fromJson(needs.plan.outputs.cfg).games }}
+          NET: ${{ fromJson(needs.plan.outputs.cfg).net }}
+          OPP: ${{ fromJson(needs.plan.outputs.cfg).opp }}
+          SEED: ${{ fromJson(needs.plan.outputs.cfg).seed }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ fromJson(needs.plan.outputs.cfg).shards }}
+          # 方策ネット同士は思考時間で強さが変わらないので全コアで回す
+          ARENA_THREADS: "4"
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          extra=()
+          if [ -n "$LINES" ]; then extra+=(--lines "$LINES"); fi
+          target/release/line_eval --book "$BOOK" --games "$GAMES" --net "$NET" --opp "$OPP" \
+            --seed "$SEED" --shard "$SHARD/$SHARDS" "${extra[@]}" > "out/lines-$SHARD.jsonl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: line-eval-s${{ matrix.shard }}
+          path: out
+          if-no-files-found: error
+
+  report:
+    needs: [plan, eval]
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: line-eval-s*
+          path: out
+          merge-multiple: true
+      - name: Filter
+        env:
+          BOOK: ${{ fromJson(needs.plan.outputs.cfg).book }}
+          GAMES: ${{ fromJson(needs.plan.outputs.cfg).games }}
+          THRESHOLD: ${{ fromJson(needs.plan.outputs.cfg).threshold }}
+          RULE: ${{ fromJson(needs.plan.outputs.cfg).rule }}
+          KEEP_FIRST: ${{ fromJson(needs.plan.outputs.cfg).keep_first }}
+        run: |
+          set -euo pipefail
+          mkdir -p result
+          cat out/lines-*.jsonl > result/lines.jsonl
+          # ログにも残す（artifact を取りに行けない環境でも読めるように）
+          cat result/lines.jsonl
+          python3 -I scripts/openings/filter_by_winrate.py "$BOOK" result/lines.jsonl \
+            --threshold "$THRESHOLD" --rule "$RULE" --keep-first "$KEEP_FIRST" --min-games "$GAMES" \
+            --out "result/$(basename "$BOOK" .json).filtered.json" --report result/report.md
+          {
+            echo "## 定跡のラインごとの成績"
+            echo
+            echo "定跡 \`$BOOK\`・1ライン $GAMES 局。シャード $(ls out | wc -l) 本分の結果"
+            echo
+            head -c 900000 result/report.md
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: line-eval-result
+          path: result

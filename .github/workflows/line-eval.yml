@@ -15,7 +15,7 @@ on:
         required: false
         default: "rl_openings_v2.json"
       lines:
-        description: "測るラインの範囲 lo..hi（hi は含まない。空なら全部）"
+        description: "測るライン: lo..hi（hi は含まない）か 3,17,250 のような添字の並び。空なら全部"
         required: false
         default: ""
       games:
@@ -154,6 +154,8 @@ jobs:
           set -euo pipefail
           mkdir -p result
           cat out/lines-*.jsonl > result/lines.jsonl
+          # ログにも残す（artifact を取りに行けない環境でも読めるように）
+          cat result/lines.jsonl
           python3 -I scripts/openings/filter_by_winrate.py "$BOOK" result/lines.jsonl \
             --threshold "$THRESHOLD" --rule "$RULE" --keep-first "$KEEP_FIRST" --min-games "$GAMES" \
             --out "result/$(basename "$BOOK" .json).filtered.json" --report result/report.md

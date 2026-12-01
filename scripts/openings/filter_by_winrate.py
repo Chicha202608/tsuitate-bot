@@ -10,6 +10,7 @@
   結果が無い・局数が `--min-games` に足りないラインも弾かない（測れていないものは残す）
 - 残すラインの文字は元のファイルのまま写す（`build_v2.py` と同じく、既存の部分の添字と中身を変えない）。
   弾いたラインより後ろの添字は詰まる
+- 同じラインの結果が複数あれば（下位だけ別の `--seed` で測り直したとき）局を足し合わせる
 """
 import argparse
 import json
@@ -65,11 +66,19 @@ def main():
                 continue
             r = json.loads(row)
             i = r["line"]
-            if i in res:
-                sys.exit(f"ライン {i} の結果が2つある（{path}）")
             if r["name"] != lines[i].get("name"):
                 sys.exit(f"ライン {i} の名前が定跡ファイルと違う: {r['name']} / {lines[i].get('name')}（別の版の結果？）")
-            res[i] = r
+            if i in res:
+                # 測り直し（別の seed）は局を足し合わせる。同じ seed は同じ局なので二重に数えない
+                prev = res[i]
+                if r.get("seed") in prev["seeds"]:
+                    sys.exit(f"ライン {i} の同じ seed {r.get('seed')} の結果が2つある（{path}）")
+                for k in ("games", "wins", "losses", "draws"):
+                    prev[k] += r[k]
+                prev["score"] = (prev["wins"] + 0.5 * prev["draws"]) / prev["games"]
+                prev["seeds"].append(r.get("seed"))
+            else:
+                res[i] = dict(r, seeds=[r.get("seed")])
 
     drop = []
     rows = []
@@ -84,7 +93,7 @@ def main():
         low = s < a.threshold if a.rule == "point" else up < a.threshold
         if i < a.keep_first:
             verdict = "残す（第1版）" if low else "残す"
-        elif n < a.min_games:
+        elif n < a.min_games:  # 足し合わせた局数で見る
             verdict = "残す（局数不足）"
         elif low:
             verdict = "弾く"

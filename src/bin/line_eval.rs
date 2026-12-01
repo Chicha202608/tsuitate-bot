@@ -5,7 +5,7 @@
 //!
 //!     cargo run --release --bin line_eval -- --book rl_openings_v2.json --games 40 \
 //!         [--net rl_policy:models/rl_scratch7w_v3.bin] [--opp rl_scratch7w_v3] \
-//!         [--lines 37..591] [--shard 0/8] [--seed 20261201] > lines.jsonl
+//!         [--lines 37..591 | --lines 3,17,250] [--shard 0/8] [--seed 20261201] > lines.jsonl
 //!
 //! - ライン側は `--net` を `ForcedOpening`（学習・arena の強制と同じ止め方 = 接触・王手・自分の反則・
 //!   ラインの終わり）で包み、ライン L を毎局指させる（後手は点対称に読む）。以後は `--net` が指す
@@ -24,7 +24,8 @@ struct Args {
     games: u32,
     net: String,
     opp: String,
-    lines: Option<(usize, usize)>,
+    /// 測るラインの添字（None なら全部）
+    lines: Option<Vec<usize>>,
     shard: (usize, usize),
     seed: u64,
 }
@@ -50,8 +51,17 @@ fn parse_args() -> Result<Args, String> {
             "--seed" => a.seed = v()?.parse().map_err(|_| "--seed は整数")?,
             "--lines" => {
                 let s = v()?;
-                let (lo, hi) = s.split_once("..").ok_or("--lines は lo..hi（hi は含まない）")?;
-                a.lines = Some((lo.parse().map_err(|_| "--lines の lo")?, hi.parse().map_err(|_| "--lines の hi")?));
+                a.lines = Some(match s.split_once("..") {
+                    Some((lo, hi)) => {
+                        let lo: usize = lo.parse().map_err(|_| "--lines の lo")?;
+                        let hi: usize = hi.parse().map_err(|_| "--lines の hi")?;
+                        (lo..hi).collect()
+                    }
+                    None => s
+                        .split(',')
+                        .map(|x| x.trim().parse::<usize>().map_err(|_| format!("--lines の添字: {x}")))
+                        .collect::<Result<_, _>>()?,
+                });
             }
             "--shard" => {
                 let s = v()?;
@@ -93,13 +103,22 @@ fn main() {
             std::process::exit(2);
         }
     }
-    let (lo, hi) = args.lines.unwrap_or((0, lengths.len()));
-    let hi = hi.min(lengths.len());
-    let ids: Vec<usize> = (lo..hi).filter(|i| (i - lo) % args.shard.1 == args.shard.0).collect();
+    let all: Vec<usize> = match &args.lines {
+        Some(v) => {
+            if let Some(&bad) = v.iter().find(|&&i| i >= lengths.len()) {
+                eprintln!("--lines の添字 {bad} がラインの数 {} を超える", lengths.len());
+                std::process::exit(2);
+            }
+            v.clone()
+        }
+        None => (0..lengths.len()).collect(),
+    };
+    let ids: Vec<usize> = all.iter().enumerate().filter(|(k, _)| k % args.shard.1 == args.shard.0).map(|(_, &i)| i).collect();
     eprintln!(
-        "line_eval: {} の {} 本（{lo}..{hi} の shard {}/{}）× {} 局、ライン側 {} / 相手 {}",
+        "line_eval: {} の {} 本（指定 {} 本の shard {}/{}）× {} 局、ライン側 {} / 相手 {}",
         args.book,
         ids.len(),
+        all.len(),
         args.shard.0,
         args.shard.1,
         args.games,

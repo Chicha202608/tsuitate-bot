@@ -1,0 +1,7 @@
+{
+  "book": "rl_openings_v2.json",
+  "games": "40",
+  "shards": "16",
+  "threshold": "0.35",
+  "rule": "point"
+}

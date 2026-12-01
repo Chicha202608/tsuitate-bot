@@ -306,6 +306,15 @@ python rnad/opening_eval.py robust --cand a.bin [--ref b.bin] --book ~/Develop/t
     実戦のラインの `"weight"` を全部 w 倍する（系統の重みが w 倍 = 割合 w/(9+w)）か、`--open-weight line`
   - 終局通知（`game_end`）が届けば棋譜は自動で貯まるはずだが、2026-12-01 の時点で一度も届いていない
     （サーバーで通信を見て、終局後にリクエストが来ていないことを確認した。ビューワー側の問題）
+  - **ラインごとの勝率で弾く**（2026-12-01）: `bin/line_eval` が各ラインについて、そのラインを指す側（既定は
+    `rl_policy:models/rl_scratch7w_v3.bin` を `ForcedOpening` で包む。止め方は学習の強制と同じ）と相手（既定は
+    第1版の定跡を内蔵した `rl_scratch7w_v3`）を先後同数で対局させ、ライン側の成績（score、引き分け 0.5）を 1行=1ライン の
+    JSONL に出す。同じネットどうしなので「第1版の定跡の平均」に対して 50% が基準。`scripts/openings/filter_by_winrate.py`
+    が閾値で弾いた定跡ファイルと表を作る（先頭 `--keep-first` 本 = 第1版の部分は弾かない。残すラインの文字は元のまま）。
+    CI は `line-eval.yml`（手動か `.github/ci/line-eval.request.json` の push。成果物は artifact `line-eval-result`）。
+    1局 約1.2秒（4スレッド）= 591本 × 40局で 4コアの 16ランナーに分けて 1ランナー 30分前後。
+    **測っているのは「そのラインの後をこのネットが指したときの成績」**で、ライン自体の良し悪しと、ネットがその形に
+    慣れているか（第1版の 37本でしか学習していない）が混ざる。40局の区間は ±15pt 程度
 - arena（Rust の `bin/arena`）には 2026-11-01 に序盤の強制を入れた（`ARENA_OPEN_BOOK` / `ARENA_OPEN_P` /
   `ARENA_OPEN_LEN`。`selfplay::forced_book_from_env` と `rl::forced::ForcedOpening`。止め方は env と同じで、
   重みは系統ごとに同じ確率）。**用途は問題の採掘の局面の多様化だけ**（mine-tsume.yml / mine-escape.yml）。

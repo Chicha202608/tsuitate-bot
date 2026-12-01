@@ -303,7 +303,8 @@ python rnad/opening_eval.py robust --cand a.bin [--ref b.bin] --book ~/Develop/t
   - ラインごとの `"weight"` は実戦の頻度から付けた: 各対局の1票を、乗っているラインに等分して配り、その平方根を
     平均 1 に正規化（0.51〜5.82）。1局だけの形が多いので、一様だとよく指される形が薄まるため
   - 既定の `--open-weight category` では「実戦」は 1系統ぶん（10系統なら強制した局の 1/10）。割合を上げるなら
-    実戦のラインの `"weight"` を全部 w 倍する（系統の重みが w 倍 = 割合 w/(9+w)）か、`--open-weight line`
+    実戦のラインの `"weight"` を全部 w 倍する（系統の重みが w 倍 = 割合 w/(9+w)）か、`--open-weight line`。
+    全 591本を同じ確率にするなら `--open-weight uniform`（系統も `"weight"` も見ない。実戦が強制した局の約 94%）
   - 終局通知（`game_end`）が届けば棋譜は自動で貯まるはずだが、2026-12-01 の時点で一度も届いていない
     （サーバーで通信を見て、終局後にリクエストが来ていないことを確認した。ビューワー側の問題）
 - arena（Rust の `bin/arena`）には 2026-11-01 に序盤の強制を入れた（`ARENA_OPEN_BOOK` / `ARENA_OPEN_P` /

@@ -11,3 +11,5 @@
 /rl-env/.venv/
 __pycache__/
 /data/
+# ビューワーの Bot 一覧からダウンロードした棋譜（対局者名が入る。scripts/openings/ の入力）
+/gameRecords.json

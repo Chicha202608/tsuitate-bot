@@ -811,8 +811,25 @@ mod tests {
     /// 凍結版の pin ではないので自由に足してよいが、足したラインが env で拒まれないことはここで守る
     #[test]
     fn 学習用の定跡ファイルの全ラインが通る() {
-        let json = include_str!("../../rl_openings.json");
-        let lines = book_lines("rl_openings.json", json);
+        check_training_book("rl_openings.json", include_str!("../../rl_openings.json"));
+    }
+
+    /// 学習用のブックの第2版（`rl_openings_v2.json`、2026-12-01）。`rl_openings.json` の全ラインに、
+    /// 本番の対局で相手が指した序盤から取り出したライン（系統「実戦」）を足したもの。
+    /// `rl_openings.json` を書き換えないのは、それを読んでいる学習の再開・`open:` の相手・問題の採掘の
+    /// 対局の分布を変えないため。先頭は `rl_openings.json` と同じ並び（添字が同じラインを指す）
+    #[test]
+    fn 学習用の定跡ファイルの第2版は全ラインが通り先頭が第1版と同じ() {
+        let v2 = include_str!("../../rl_openings_v2.json");
+        check_training_book("rl_openings_v2.json", v2);
+        let lines = |json: &str| serde_json::from_str::<serde_json::Value>(json).unwrap()["lines"].as_array().unwrap().clone();
+        let (a, b) = (lines(include_str!("../../rl_openings.json")), lines(v2));
+        assert!(b.len() > a.len());
+        assert_eq!(&b[..a.len()], &a[..], "第2版の先頭が第1版と違う");
+    }
+
+    fn check_training_book(name: &str, json: &str) {
+        let lines = book_lines(name, json);
         assert!(!lines.is_empty());
         let book = ForcedBook::new(&lines, None, 1.0, None, ForcedSides::Both).unwrap();
         let lens = book.line_lengths();

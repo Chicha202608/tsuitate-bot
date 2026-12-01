@@ -748,6 +748,8 @@
   凍結時点の値と照合する（違えば止まる）。**ビルドした場所で動かすかぎり何も変わらない**
   （手元・CI・本番の VPS はどれもリポジトリの中でビルドして動かす）。バイナリだけを別の場所へ
   持っていくなら `--features embed-weights` で従来どおり埋め込む（`rl-env/` の wheel はこれを付けてある）。
+  重みは最初の着手で読むので、`main` / `webhook_bot` は起動時に `frozen::check_weights(戦略名)` で
+  読めることを確かめてから対局に入る（`models/` が欠けていると対局の1手目で止まり、常駐 bot は復帰対局で同じ停止を繰り返すため）。
   `SOURCES`（凍結版ソースの**一箇所管理**。監査とガードが引く）/
   `env_keys_in_source(name)`（その版が読む env）/ `versions_using(module)`
   （共有モジュールを呼ぶ版）/ `SHARED_MODEL_PINS`（共有モデルの sha256）を持つ。

@@ -43,17 +43,55 @@ pub(crate) use frozen_weights;
 /// `models/<file>` を読み、sha256 が凍結時点の値と一致することを確かめる（[`frozen_weights`] の実行時読み込み）。
 #[cfg(not(feature = "embed-weights"))]
 pub(crate) fn read_weights(file: &str, want_sha256: &str) -> Vec<u8> {
+    try_read_weights(file, want_sha256).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// [`read_weights`] の本体。読めない・sha256 が違うときは理由を返す
+#[cfg(not(feature = "embed-weights"))]
+fn try_read_weights(file: &str, want_sha256: &str) -> Result<Vec<u8>, String> {
     use sha2::{Digest, Sha256};
     let path = format!("{}/models/{file}", env!("CARGO_MANIFEST_DIR"));
-    let bytes = std::fs::read(&path).unwrap_or_else(|e| {
-        panic!(
+    let bytes = std::fs::read(&path).map_err(|e| {
+        format!(
             "凍結版の重み {path} が読めない（{e}）。ビルドしたリポジトリの models/ が要る。\
              別の場所で動かすなら --features embed-weights でビルドする"
         )
-    });
+    })?;
     let got: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!(got, want_sha256, "凍結版の重み {path} が凍結時点と違う");
-    bytes
+    if got != want_sha256 {
+        return Err(format!("凍結版の重み {path} が凍結時点と違う（sha256 {got}、凍結時点は {want_sha256}）"));
+    }
+    Ok(bytes)
+}
+
+/// 凍結ファイルのソースから、重みのファイル名と sha256 を取り出す（`scripts/freeze_rl.py` のテンプレートの形）
+fn weights_entry(src: &str) -> Option<(&str, &str)> {
+    let file = src.split_once("frozen_weights!(\"")?.1.split_once('"')?.0;
+    let sha = src.split_once("pub const WEIGHTS_SHA256: &str = \"")?.1.split_once('"')?.0;
+    Some((file, sha))
+}
+
+/// 戦略名が使う方策ネットの凍結版（`rl_v30`、`open:book:rl_v30` などに含まれる `rl_` 版）の重みが
+/// **今読めるか**を確かめる。起動時の検査用（`main` / `webhook_bot`）。
+///
+/// 重みは最初の着手のときに読む（`net()` の `OnceLock`）ので、`strategy::make` が通っても
+/// `models/` が欠けていれば対局の1手目で止まる。常駐の bot だと再起動 → 復帰対局でまた止まる、を
+/// 繰り返して時間切れ負けになるので、起動の時点で落とす。`embed-weights` では何もしない（重みはバイナリの中）。
+pub fn check_weights(strategy_name: &str) -> Result<(), String> {
+    let tokens: Vec<&str> = strategy_name
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .collect();
+    for (_, name, src) in SOURCES {
+        if !name.starts_with("rl_") || !tokens.contains(name) {
+            continue;
+        }
+        let Some((_file, _sha)) = weights_entry(src) else {
+            return Err(format!("{name} の凍結ファイルに重みのファイル名か sha256 が見つからない"));
+        };
+        #[cfg(not(feature = "embed-weights"))]
+        try_read_weights(_file, _sha)?;
+    }
+    Ok(())
 }
 
 pub mod estimator_v10;
@@ -777,6 +815,35 @@ mod tests {
         assert_ne!(key("rl_scratch6_v2"), key("rl_scratch6w_v2"));
         assert_ne!(key("rl_scratch5_v2"), key("rl_scratch5free_v1"));
         assert!(targets.len() * 2 < all.len(), "対象が多すぎる（{} / {}）: {targets:?}", targets.len(), all.len());
+    }
+
+    /// 方策ネットの凍結版はどれも重みのファイル名と sha256 をテンプレートの形で持つ（`check_weights` が引く）
+    #[test]
+    fn rl凍結版は重みの場所と_sha256_を持つ() {
+        for (_, name, src) in SOURCES.iter().filter(|(_, n, _)| n.starts_with("rl_")) {
+            let (file, sha) = weights_entry(src).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(file, format!("{name}.bin"), "{name}");
+            assert_eq!(sha.len(), 64, "{name}");
+            assert!(std::path::Path::new(&format!("{}/models/{file}", env!("CARGO_MANIFEST_DIR"))).exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn 起動時の重みの検査は戦略名に含まれる版を見る() {
+        assert!(check_weights("rl_v15").is_ok());
+        assert!(check_weights("open:book:rl_v15").is_ok());
+        // 方策ネットの凍結版を使わない戦略は何も読まない
+        assert!(check_weights("estimator_v14").is_ok());
+        assert!(check_weights("rl_policy:models/rl_v15.bin").is_ok());
+    }
+
+    #[cfg(not(feature = "embed-weights"))]
+    #[test]
+    fn 重みが読めないときと違うときは理由を返す() {
+        let missing = try_read_weights("no_such_weights.bin", "00").unwrap_err();
+        assert!(missing.contains("読めない"), "{missing}");
+        let wrong = try_read_weights("rl_v15.bin", &"0".repeat(64)).unwrap_err();
+        assert!(wrong.contains("凍結時点と違う"), "{wrong}");
     }
 
     /// **同じ seed なら同じ手を指す**（既定は形式ごとに最新の1版 = `rl_identity_targets`。

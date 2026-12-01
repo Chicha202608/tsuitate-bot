@@ -11,7 +11,9 @@ name = "tsuitate_rl"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-tsuitate-bot = { path = ".." }
+# 凍結版の重みは埋め込む（wheel を別の場所・別のマシンへ持っていっても動くように。
+# .so は1本なので埋め込みの重複は起きない）
+tsuitate-bot = { path = "..", features = ["embed-weights"] }
 pyo3 = { version = "0.29", features = ["extension-module", "abi3-py311"] }
 numpy = "0.29"
 rayon = "1"

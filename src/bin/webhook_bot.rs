@@ -55,6 +55,11 @@ fn main() {
         eprintln!("未知の戦略名です: {strategy_name}");
         exit(1);
     }
+    // 方策ネットの凍結版の重みは最初の着手で読むので、読めるかはここで確かめる（対局の途中で止まらないように）
+    if let Err(e) = tsuitate_bot::frozen::check_weights(&strategy_name) {
+        eprintln!("{e}");
+        exit(1);
+    }
     let tolerance_secs: i64 = std::env::var("WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS")
         .ok()
         .and_then(|v| v.parse().ok())

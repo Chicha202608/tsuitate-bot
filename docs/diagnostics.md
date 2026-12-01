@@ -3,6 +3,14 @@
 **runtime には何も入らない**計測専用のバイナリと、それを回す専用ワークフローの一覧。
 CLAUDE.md から切り出した（索引は CLAUDE.md の「診断バイナリ」節）。
 
+> **2026-12-01: ここに出てくる estimator 専用の診断バイナリと専用ワークフロー
+> （`mate-economy.yml` / `check-economy.yml` / `check-prep.yml` / `check-belief.yml` /
+> `checkpoint-arena.yml`）は消した。** estimator はもう改良しないため（`target/` の整理が発端）。
+> 相手に使っていた `estimator_v13` も破棄したので、事前登録どおりの再実行はできない。
+> この文書は**設計・実測・判定の記録**として残す。消したものの一覧は CLAUDE.md の「診断バイナリ」節、
+> コードは git 履歴（この変更の直前のコミット）から戻せる。
+> 残っているのは `king_cands` / `locked_pawns` / `search_probe` / `opp_model_fit`。
+
 issue ごとの設計・実測・判定の一次資料はそれぞれの P0 doc:
 
 | issue | テーマ | 判定 | doc |

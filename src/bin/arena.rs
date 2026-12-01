@@ -881,7 +881,7 @@ mod tests {
         assert_eq!(budget("estimator_v14"), Some(2000));
         assert_ne!(
             behavior("estimator_v14"),
-            behavior("estimator_v13"),
+            behavior("estimator_v10"),
             "版が違えば指紋も違う"
         );
         assert_ne!(behavior("estimator_v14"), behavior("estimator"));

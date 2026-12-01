@@ -56,6 +56,11 @@ jobs:
       - name: Build (deny warnings)
         run: cargo build --all-targets --locked
 
+      # 凍結版の重みを埋め込む側（feature `embed-weights`。rl-env の wheel が使う）は
+      # 既定のビルドでは通らないので、型検査だけしておく（ここが腐っても気づけるように）
+      - name: Check embed-weights
+        run: cargo check --lib --locked --features embed-weights
+
       # **速度しきい値テストは debug から外す**（issue #26）。
       # `forward_pass_is_fast_enough_for_hot_loop`（value_nn / value_nn_v22 /
       # opp_move_nn）の debug 側しきい値 2ms/回 は、手元の debug 実測

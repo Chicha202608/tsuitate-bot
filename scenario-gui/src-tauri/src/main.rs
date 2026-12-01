@@ -45,14 +45,7 @@ const ENGINES: &[&str] = &[
     "rl_v16",
     "rl_v15",
     "estimator_v14",
-    "estimator_v13",
-    "estimator_v12",
-    "estimator_v11",
     "estimator_v10",
-    "estimator_v9",
-    "estimator_v8",
-    "estimator_v7",
-    "estimator_v6",
     "heuristic",
 ];
 

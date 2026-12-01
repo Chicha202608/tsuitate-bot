@@ -5,9 +5,13 @@ edition = "2024"
 description = "王様のかくれんぼ用の外部bot（Socket.IOクライアント）"
 
 [features]
-# 利き走査の呼び出し回数を数える（src/effect_profile.rs、bin/effect_cost）。
+# 利き走査の呼び出し回数を数える（src/effect_profile.rs。集計して出していた bin/effect_cost は 2026-12-01 に消した）。
 # 既定オフ = カウンタの命令自体がコンパイルされないので通常ビルドは無影響
 effect-profile = []
+# 方策ネットの凍結版の重み（models/*.bin、全版で約 200MB）をバイナリへ埋め込む。
+# 既定オフ = 実行時にビルドしたリポジトリの models/ から読む（src/frozen/mod.rs の frozen_weights）。
+# バイナリを別の場所へ持っていくときだけ付ける
+embed-weights = []
 
 [dependencies]
 rust_socketio = "0.6"

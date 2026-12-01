@@ -19,7 +19,7 @@ export async function installMockIfRequested(): Promise<void> {
       if (cmd.startsWith("plugin:")) return null; // event listen / dialog open は何もしない
       switch (cmd) {
         case "engines":
-          return ["estimator", "estimator_v10", "estimator_v9", "heuristic"];
+          return ["estimator", "estimator_v14", "estimator_v10", "heuristic"];
         case "list_scenarios":
           return fixture("scenarios");
         case "load_kifu":

@@ -10,7 +10,7 @@
 | --- | --- |
 | 評価ノブ（`TSUITATE_*`）の既定値と、なぜその値なのか | `docs/knobs.md` |
 | アリーナ・checkpoint arena・SPSA の詳しい回し方 | `docs/arena-ops.md` |
-| 凍結版 v6〜v14 の内容と凍結時の成績 | `docs/frozen-versions.md` |
+| 凍結版 v6〜v14 の内容と凍結時の成績（v6〜v9・v11〜v13 のコードは 2026-12-01 に破棄） | `docs/frozen-versions.md` |
 | 診断バイナリと P0 調査（#19/#24/#28/#31/#34/#36/#40）の判定 | `docs/diagnostics.md` |
 | `bin/analyze` の各集計セクションの定義と実測 | `docs/analyze-metrics.md` |
 | NN の段階①〜④の現状と再学習の手順 | `docs/nn-direction.md` |
@@ -50,7 +50,7 @@
   有意に勝ち越すことを確認する**（既定の対象は rl_v15 以降の方策ネット＋歩哨の estimator_v14。v9〜v13 は 2026-09-30 に既定から外した＝方策ネットが全版に大差で勝ち越し、判別力がないため）。
   **実行はローカルでなく GitHub Actions**（`.github/workflows/arena.yml`。
   **通常のコード push では走らない**）:
-  `gh workflow run arena.yml --ref <ブランチ> -f games=100 -f candidate=estimator -f baselines="estimator_v13 estimator_v14"`、
+  `gh workflow run arena.yml --ref <ブランチ> -f games=100 -f candidate=estimator -f baselines="estimator_v14 rl_v30"`、
   `gh` が無ければ `.github/ci/arena.request.json` を書いて push（例は
   `arena.request.example.json`。削除の push は plan が全ジョブをスキップする）。
   - 局数は当面 **100 を既定**（50%付近の信頼区間は 100局で±10pt / 200局で±7pt /
@@ -73,7 +73,10 @@
   checkpoint arena（issue #19）。**破滅検出器としては不合格**（2026-08-24 の実測で
   通常 arena と符号が逆・コスト優位も無し）。`arena-var` だけは通常 arena の相方として
   現役（1行=1対局の記録2本から局ごとのペア差の分散・MDE を出す）。
-  詳細は `docs/arena-ops.md` と `docs/checkpoint-arena-p0.md`
+  詳細は `docs/arena-ops.md` と `docs/checkpoint-arena-p0.md`。
+  専用ワークフロー `checkpoint-arena.yml` は 2026-12-01 に消した（既定の組が破棄した
+  estimator_v12 / v13 を指していた。バイナリは残してある）。issue #40 の `arena-balance` は
+  事前登録の相手が {estimator_v13, estimator_v14} なので、v13 を破棄した今は登録どおりには回せない
 - `cargo run --release --bin tune -- [反復数] [評価あたり対局数] [基準...]` — 評価パラメータ
   （`strategy::EvalParams`）の SPSA 自動チューニング。目的関数はアリーナのスコア率、
   `TUNE_OBJECTIVE=scenario` / `scenario_score` でシナリオ側にも切り替えられる。
@@ -227,25 +230,31 @@
   只取られ・詰み逃しに加えて、**被詰めろオラクル**（相手が実行してこなくても
   自玉の受けを測れる）・**詰み経済**（#28）・**王手中の反則経済**（#31）・
   **連続王手の起点**（#34）のセクションを常設する。
-  **analyze に集計行を足したら `arena.yml` と `check-economy.yml` のフィルタも直す**
+  **analyze に集計行を足したら `arena.yml` のフィルタも直す**
   （集計行だけを拾う grep なので、足しただけでは CI に出ない）。
   各セクションの定義・門・実測ベースラインは **`docs/analyze-metrics.md`**
-- **診断バイナリ（runtime には何も入らない計測専用）** — 一覧・契約・実測・判定は
-  **`docs/diagnostics.md`**。専用ワークフローはどれも**通常のコード push では走らない**。
+- **診断バイナリ（runtime には何も入らない計測専用）** — 契約・実測・判定の記録は
+  **`docs/diagnostics.md`**。
+  **estimator 専用の診断バイナリ 28本とその専用ワークフローは 2026-12-01 に消した**
+  （estimator はもう改良しないため。記録は docs に残っていて、コードは git 履歴から戻せる）:
   - 詰み経済 #28: `mate_probe` / `mate_continue`（`mate-economy.yml`）
   - 王手中の反則経済 #31: `check_probe` / `check_policy` / `check_price` /
     `check_continue`（`check-economy.yml`）
   - 被王手の前の準備 #34: `check_prep_probe`（`check-prep.yml`）
-  - 王手駒仮説の希釈 #36: `check_belief_probe` ＋ オラクル arm（`check-belief.yml`）
-  - 人手採点の残差ランカー #24: `export_eval_rank_data` ＋
-    `scripts/eval_rank/fit_residual.py`
+  - 王手駒仮説の希釈 #36: `check_belief_probe`（`check-belief.yml`）
+  - 人手採点の残差ランカー #24: `export_eval_rank_data`（`scripts/eval_rank/fit_residual.py` は残っているが入力を作れない）
   - 戦力投資 #40: `investment_probe`
-  - 較正プローブ（粒子不要で一瞬）: `king_cands` / `eval_features` /
-    `collision_probe` / `pawn_push_probe` / `anchor_probe` / `capturer_probe` /
-    `mine_check`。**施策を実装する前にここで発火母数を測る**（発火が数%未満なら
-    アリーナ 104局×2 でも suite でも原理的に判定できない）
-  - 信念の質（重い・少数の記録に対してだけ）: `belief_probe` / `king_probe` /
-    `export_belief_data`
+  - 較正プローブ: `eval_features` / `collision_probe` / `pawn_push_probe` / `anchor_probe` /
+    `capturer_probe` / `mine_check`
+  - 信念の質: `belief_probe` / `king_probe` / `export_belief_data`
+  - その他の単発の計測: `effect_cost` / `flee_probe` / `recapture_probe` / `rank_probe` /
+    `probe_weights` / `eval_candidates` / `synth_check` / `window_search` / `replay_health`
+
+  共有定義のモジュール（`check_economy.rs` / `check_policy.rs` / `check_belief.rs` / `check_prep.rs` /
+  `mate_economy.rs` / `eval_rank.rs` など）は `bin/analyze` が使うものがあるので lib に残してある。
+  下の「アーキテクチャ」でこれらのバイナリ名が出てくる箇所は、当時の用途の記録として読むこと。
+  残っている診断:
+  - 演繹の検査（粒子不要で一瞬）: `king_cands` / `locked_pawns`
   - 探索（rl_search）の手番ごとの効き（重い）: `search_probe` ＋
     `scripts/search_probe/report.py`。真の局面からの指し継ぎを正解の代わりにして、
     探索の情報が粒子・相手モデル・価値ヘッドのどの段で落ちるかを分ける。
@@ -354,10 +363,8 @@
     時間切れ0・消費13.9%・残り最小300秒）。900 へ絞ると −14.5pt、8000 へ増やしても
     +0.5pt（飽和）なので、**もう強さの調整ノブではない**。
     候補側だけ変えたいとき（版比較・スイープ）は `TSUITATE_CAND_THINK_BUDGET_MS`
-    を使う。**ただし v12 / v13 はこの名前も読む**（凍結時に持ち込んだまま。
-    2026-08-19 に判明、凍結後は編集しない方針で残置）ので、v12/v13 相手の
-    予算スイープは両側が動く。v6〜v11 と v14 以降は読まない（v14 から
-    `freeze_estimator.py` がこの名前を落とす）
+    を使う。残してある凍結版（v10 / v14）はこの名前を読まない（読んでいた v12 / v13 は
+    2026-12-01 に破棄した。v14 から `freeze_estimator.py` がこの名前を落とす）
   - **評価ノブ（`TSUITATE_*`）は約 150 個ある。全量・既定値・採否の実測は
     `docs/knobs.md`**。ここには運用に要るものだけ挙げる。押さえておく規約:
     - **既定値がそのまま現行挙動**。`0` / `off` のノブは実装だけ残した不採用・保留で、
@@ -365,7 +372,7 @@
     - 設定の解釈は `config.rs` が構成境界で**一度だけ**行い、以後は
       `StrategyConfig` を見る。ノブを足したら `STRATEGY_ENV_KEYS` へ通すこと
       （通し忘れは `cargo test` が落とす）
-    - **凍結版 v6〜v14 は凍結時点で読んでいた env を今も読む**（一覧は
+    - **estimator の凍結版（残っているのは v10 と v14）は凍結時点で読んでいた env を今も読む**（一覧は
       `frozen::env_keys_in_source(name)`）。`-f env=` は両側に効くので、
       候補側だけなら `-f cand_env=` / `ARENA_CAND_KNOBS`。**v15 以降は読まない**
     - 採否の基準は「**同一コミットのペア**で scenario suite ＋ アリーナ・
@@ -730,6 +737,19 @@
   v13 としては凍結していない**（凍結版を増やすと以後の改善判定が鈍るため）。
   粒子数・読み幅は `SearchBudget`（`TSUITATE_THINK_BUDGET_MS` 由来）に比例
 - `frozen/` — アリーナ比較の基準となる凍結版戦略。
+  **2026-12-01 の整理**（`target/` が 44GB まで膨らんだのが発端）:
+  ①**estimator の凍結版は v10 と v14 だけ残した**（v10 = webhook 版 bot の既定の戦略
+  `TSUITATE_WEBHOOK_STRATEGY`、v14 = ガントレットの歩哨）。v6〜v9・v11〜v13 は破棄した
+  （`strategy::make` は `None` を返す。この節の下のほうに出てくる v12・v13 の話は当時の記録）。
+  ②**方策ネットの凍結版の重みは埋め込まず、実行時に `models/` から読む**（`frozen::frozen_weights!`）。
+  以前は全版を `include_bytes!` で埋め込んでいて、戦略を作るバイナリ1本ごとに全版の重み
+  （77版で約 200MB）が入り、release のバイナリ 19本が各 216MB・`target/release` が 9.5GB あった。
+  読む場所は**ビルドしたリポジトリの `models/`**（`CARGO_MANIFEST_DIR`）で、読んだ重みの sha256 を
+  凍結時点の値と照合する（違えば止まる）。**ビルドした場所で動かすかぎり何も変わらない**
+  （手元・CI・本番の VPS はどれもリポジトリの中でビルドして動かす）。バイナリだけを別の場所へ
+  持っていくなら `--features embed-weights` で従来どおり埋め込む（`rl-env/` の wheel はこれを付けてある）。
+  重みは最初の着手で読むので、`main` / `webhook_bot` は起動時に `frozen::check_weights(戦略名)` で
+  読めることを確かめてから対局に入る（`models/` が欠けていると対局の1手目で止まり、常駐 bot は復帰対局で同じ停止を繰り返すため）。
   `SOURCES`（凍結版ソースの**一箇所管理**。監査とガードが引く）/
   `env_keys_in_source(name)`（その版が読む env）/ `versions_using(module)`
   （共有モジュールを呼ぶ版）/ `SHARED_MODEL_PINS`（共有モデルの sha256）を持つ。
@@ -765,14 +785,14 @@
   **各版の内容と凍結時の成績は `docs/frozen-versions.md`**（現行の最新は
   **方策ネットの `rl_v30`**（2026-10-13 凍結。速攻特化 rl_speed_v3 を初期値に本線の報酬で出し直した本線の 35,000更新。10,000更新が `rl_v27`、15,000更新が `rl_v28`、20,000更新が `rl_v29`、30,000更新が枝の `rl_v29branch_v1`）、estimator 系の最新は
   `estimator_v14`（2026-08-19 凍結）。スタイル特化の系列は `rl_<系列>_vN` で、最新は入玉特化の
-  `rl_nyugyoku_v2`（2026-10-08 凍結）、速攻特化の `rl_speed_v4`（2026-10-09 凍結。前の版への特化が主で、外の相手には v3 のほうが強い）、防御特化の `rl_guard_v1`（2026-10-04 凍結）、本線 rl_v29 から分かれた枝の `rl_v29branch_v1`（2026-10-13 凍結。rl_v29 の続きの 30,000更新。前の版には勝つが外の相手へは下がったので本線にはしない）、rl_v29branch_v1 から自己対局だけ・Δm=2,000 で回した系統（比較実験の arm 3）の `rl_selfplay_v1`（2026-10-15 凍結。42,000更新、最後の1段階は1更新768局。rl_v30 に 71.5%）と、その続きの `rl_selfplay_v2`（2026-10-16 凍結。46,000更新、最後の1段階は学習率 1e-4。rl_selfplay_v1 に 62.5%）、その続きの `rl_selfplay_v3`（2026-10-17 凍結。48,000更新、学習率 1e-4 の2段階目。rl_selfplay_v2 に 58.5%）、その続きの `rl_selfplay_v4`（2026-10-17 凍結。50,000更新。rl_selfplay_v3 に 55.0% で、緩めた基準で凍結した最初の版）、rl_selfplay_v4 を確定事実の入力プレーン（エンコーダ v2、91枚）へ広げて続けた deduce 系統の `rl_deduce_v1`（2026-10-18 凍結。selfplay 系統から通しで 52,000更新。rl_selfplay_v4 に 66.5%。入力の形式が違うので系統名を分けた）、その続きの `rl_deduce_v2`（2026-10-18 凍結。54,000更新。rl_deduce_v1 に 59.2%）、その続きの `rl_deduce_v3`（2026-10-19 凍結。56,000更新。rl_deduce_v2 に 59.5%）、その続きの `rl_deduce_v4`（2026-10-19 凍結。58,000更新。rl_deduce_v3 に 55.8%）、その続きを Δm=10,000 で1段階回した `rl_deduce_v5`（2026-10-21 凍結。68,000更新。rl_deduce_v4 に 60.2%）、その続きの `rl_deduce_v6`（2026-10-23 凍結。78,000更新。rl_deduce_v5 に 57.5%）、その続きを `--pipeline` 入りで回した `rl_deduce_v7`（2026-10-24 凍結。88,000更新。rl_deduce_v6 に 59.4%〔1,000局〕）、その続きの `rl_deduce_v8`（2026-10-25 凍結。98,000更新。rl_deduce_v7 に 60.0%）、その続きの `rl_deduce_v9`（2026-10-26 凍結。108,000更新。rl_deduce_v8 に 60.2%）、その続きの `rl_deduce_v10`（2026-10-27 凍結。118,000更新。rl_deduce_v9 に 64.2%）、rl_deduce_v9 の 108,000 から学習法を Ataraxos 型の MMD（tsuitate-nn の `--algo mmd`）に替えて 10,000更新回した別系統の `rl_mmd_v1`（2026-10-28 凍結。rl_deduce_v10 に 91.2%）、その続きの `rl_mmd_v2`（2026-10-28 凍結。128,000更新。rl_mmd_v1 に 89.0%）、その続きの `rl_mmd_v3`（2026-10-29 凍結。138,000更新。rl_mmd_v2 に 92.0%）、rl_mmd_v3 から分かれた枝の `rl_mmdv3branch_v1`（2026-10-29 凍結。rl_mmd_v3 の続きの 148,000更新。前の版には勝つが全体では下がったので系統の本流にはしない）、rl_mmd_v3 の続きを MMD の温度 0.2 → 0.4 で回し直した本流の `rl_mmd_v4`（2026-10-30 凍結。148,000更新。rl_mmd_v3 に 90.0%）、rl_mmd_v4 の続きを自己対局の序盤を定跡で強制して（`--open-p 0.25`。tsuitate-bot #114 / tsuitate-nn #18）回した系統の `rl_mmdopen_v1`（2026-10-31 凍結。158,000更新。rl_mmd_v4 に 88.5%。学習の仕方を変えたので系列名を分けた）、その続きの `rl_mmdopen_v2`（2026-10-31 凍結。168,000更新。rl_mmdopen_v1 に 83.0%）、その続きの `rl_mmdopen_v3`（2026-11-01 凍結。178,000更新。rl_mmdopen_v2 に 93.5%）、その続きの `rl_mmdopen_v4`（2026-11-02 凍結。188,000更新。rl_mmdopen_v3 に 90.0%）、その続きの `rl_mmdopen_v5`（2026-11-02 凍結。198,000更新。rl_mmdopen_v4 に 84.5%）、その続きの `rl_mmdopen_v6`（2026-11-03 凍結。208,000更新。rl_mmdopen_v5 に 92.0%）、その続きの `rl_mmdopen_v7`（2026-11-03 凍結。218,000更新。rl_mmdopen_v6 に 91.0%）、rl_mmdopen_v7 から GAE の λ の単位を `attempt+check`（王手をかけた手で λ をかけない。tsuitate-nn #20）に替えて 10,000更新した試験側の `rl_mmdgae_v1`（2026-11-04 凍結。228,000更新。rl_mmdopen_v7 に 79.0%。系列内が有意に下がり詰まされた負けも増えたので本線にはしない）、rl_mmdopen_v7 の続きを λ の単位を戻したまま同じ設定で回した本線の `rl_mmdopen_v8`（2026-11-04 凍結。228,000更新。rl_mmdopen_v7 に 81.5%。成績は試験側とほぼ同じ）、その続きの `rl_mmdopen_v9`（2026-11-05 凍結。238,000更新。rl_mmdopen_v8 に 92.0%）、その続きの `rl_mmdopen_v10`（2026-11-06 凍結。248,000更新。rl_mmdopen_v9 に 86.5%）、その続きの `rl_mmdopen_v11`（2026-11-07 凍結。258,000更新。rl_mmdopen_v10 に 89.0%）、その続きの `rl_mmdopen_v12`（2026-11-07 凍結。268,000更新。rl_mmdopen_v11 に 92.5%）、その続きの `rl_mmdopen_v13`（2026-11-08 凍結。278,000更新。rl_mmdopen_v12 に 97.0%）、その続きの `rl_mmdopen_v14`（2026-11-09 凍結。288,000更新。rl_mmdopen_v13 に 76.5%）、その続きの `rl_mmdopen_v15`（2026-11-10 凍結。298,000更新。rl_mmdopen_v14 に 99.5%）、rl_mmdopen の 286,000 から入力に相手の持ち駒の上界（エンコーダ v3 の `--opp-hand-planes`、101枚）を足して 298,000 まで回した `rl_mmdhand_v1`（2026-11-10 凍結。同じ更新数の rl_mmdopen_v15 に 57.2%〔1,000局〕。入力の形式が違うので系列名を分けた）、rl_mmdhand_v1 から分かれた枝の `rl_mmdhandv1branch_v1`（2026-11-12 凍結。rl_mmdhand_v1 の続きの 308,000更新。前の版には 88.0% で勝つが全体では下がったので系列の本流にはしない）、rl_mmdhand_v1 の続きを、局の 15% を搾取モデル（その時点の本線を相手にゼロから学習した小さいネット。`docs/rl-fixed-opponent.md`）相手のリーグに回して 308,000 まで回した `rl_mmdhandex_v1`（2026-11-12 凍結。rl_mmdhand_v1 に 89.0%。同じ更新数の枝 rl_mmdhandv1branch_v1 とは直接 50.3%〔1,000局〕だが全体のペア差は +1.3pt。学習の仕方を変えたので系列名を分けた）、その続きを、凍結版の checkpoint から本線を相手に育て直した搾取モデルもリーグに足して回した `rl_mmdhandex_v2`（2026-11-13 凍結。318,000更新。rl_mmdhandex_v1 に 97.0%〔1,000局〕）、rl_mmdhandex_v2 から分かれた枝の `rl_mmdhandexv2branch_v1`（2026-11-14 凍結。rl_mmdhandex_v2 の続きを、リーグの学習側の序盤を確率 0.5 で定跡から強制して回した 328,000更新。前の版には 94.5%〔1,000局〕で勝つが全体では下がったので系列の本流にはしない）、本線と重みを共有せず乱数初期化から自己対局だけ・序盤の定跡強制 100%・エンコーダ v4（102枚）で育てた系列の `rl_scratch_v1`（2026-11-17 凍結。26,500更新で rl_mmdhandex_v2 に 62.7%〔3,700局〕。**序盤の定跡を内蔵**していて、毎局1本引いて接触までそのラインを指す）、その続きの `rl_scratch_v2`（2026-11-18 凍結。50,000更新。rl_scratch_v1 に 62.2%〔3,700局〕だが本線の相手への勝率は横ばい。次の学習〔エンコーダ v5 でゼロから〕の物差しとして凍結した。定跡の内蔵は v1 と同じ）、入力をエンコーダ v5（124枚）にして同じやり方でゼロから育てた系列の `rl_scratch5_v1`（2026-11-20 凍結。rl_scratch_v1 と同じ 26,500更新で、rl_scratch_v1 に 62.3%・rl_scratch_v2 に 60.3%・rl_mmdhandex_v2 に 72.3%〔各 3,700局〕。定跡の内蔵は同じ。入力が違うので系列名を分けた）、その続きの `rl_scratch5_v2`（2026-11-21 凍結。50,000更新で run の最後。rl_scratch5_v1 に 60.6%・rl_mmdhandex_v2 に 77.9%〔各 3,700局〕）、同じ設定を**序盤の定跡強制なし**でゼロから育てた `rl_scratch5free_v1`（2026-11-23 凍結。31,000更新で run の最後。定跡は内蔵しない。rl_mmdhandex_v2 に 56.5%・rl_scratch5_v1 に 35.8%〔各 3,700局〕 = 定跡の強制は同じ更新数で 10pt 以上の助けだった）、入力をエンコーダ v6（142枚）にして rl_scratch5 と同じやり方（定跡強制 100%）でゼロから育てた系列の `rl_scratch6_v1`（2026-11-25 凍結。rl_scratch5_v1 と同じ 26,500更新で、rl_scratch5_v1 に 55.4%・rl_scratch5_v2 に 44.9%・rl_mmdhandex_v2 に 79.5%〔各 3,700局〕。定跡の内蔵は同じ。学習環境の行動マスクも `MASK_VERSION` 6 に替わっているので、差が入力の効きかマスクの効きかは分けていない）、その続きの `rl_scratch6_v2`（2026-11-26 凍結。50,000更新で run の最後。rl_scratch6_v1 に 60.8%・同じ更新数の rl_scratch5_v2 に 56.2%・rl_mmdhandex_v2 に 81.2%〔各 3,700局〕）、同じエンコーダ v6 のままネットを 128ch×6ブロックにしてゼロから育てた系列の `rl_scratch6w_v1`（2026-11-27 凍結。25,000更新で、rl_scratch6_v1 に 52.4%・rl_scratch5_v2 に 48.4%〔各 3,700局〕。定跡の内蔵は同じ。GCE で 1更新 256局で回していて MMD の回し方も rl_scratch6 の run と違うので、差がネットの大きさの効きかは分けていない。1手 約37ms）、その続きの `rl_scratch6w_v2`（2026-11-28 凍結。50,000更新で run の最後。同じ更新数の 64ch の rl_scratch6_v2 に 52.5%・rl_scratch6_v1 に 60.3%・rl_scratch5_v2 に 58.9%〔各 3,700局〕。最後の区切りでも伸びていて頭打ちは見えていないが、run はここで打ち切った）、入力をエンコーダ v7（150枚）にし、補助ヘッドを2つ（手の種類ごとの価値・自玉の逃げ場）付けて 128ch×6ブロックでゼロから育てた run の 10,000更新の `rl_scratch7w_v1`（2026-11-28 凍結。今後の run を同じ 10,000更新で比べるための物差し。rl_scratch6_v1 に 46.0%・rl_scratch5_v2 に 43.9%〔各 3,700局〕で、同じ更新数の rl_scratch6w の run より +5.8pt・+7.2pt。定跡の内蔵は同じ）、そのブロック数だけ 8 にしてゼロから育てた run の 10,000更新の `rl_scratch7wb8_v1`（2026-11-29 凍結。深さの比較の物差し。rl_scratch7w_v1 に 48.7%〔3,700局〕で、10,000更新では 6ブロックとほぼ同じ強さ）、rl_scratch7w_v1 の続きの `rl_scratch7w_v2`（2026-11-29 凍結。25,000更新。rl_scratch7w_v1 に 63.2%・同じ更新数の rl_scratch6w_v1 に 59.9%・50,000更新の rl_scratch6w_v2 に 48.3%〔各 3,700局〕）、その続きの `rl_scratch7w_v3`（2026-12-01 凍結。50,000更新。44,100 から学習率 2e-4。rl_scratch7w_v2 に 65.2%・同じ更新数の rl_scratch6w_v2 に 61.7%〔各 3,700局〕。凍結版のマスクは 6 のまま）。どれも既定のガントレットに入れる）。方策ネットの凍結は
+  `rl_nyugyoku_v2`（2026-10-08 凍結）、速攻特化の `rl_speed_v4`（2026-10-09 凍結。前の版への特化が主で、外の相手には v3 のほうが強い）、防御特化の `rl_guard_v1`（2026-10-04 凍結）、本線 rl_v29 から分かれた枝の `rl_v29branch_v1`（2026-10-13 凍結。rl_v29 の続きの 30,000更新。前の版には勝つが外の相手へは下がったので本線にはしない）、rl_v29branch_v1 から自己対局だけ・Δm=2,000 で回した系統（比較実験の arm 3）の `rl_selfplay_v1`（2026-10-15 凍結。42,000更新、最後の1段階は1更新768局。rl_v30 に 71.5%）と、その続きの `rl_selfplay_v2`（2026-10-16 凍結。46,000更新、最後の1段階は学習率 1e-4。rl_selfplay_v1 に 62.5%）、その続きの `rl_selfplay_v3`（2026-10-17 凍結。48,000更新、学習率 1e-4 の2段階目。rl_selfplay_v2 に 58.5%）、その続きの `rl_selfplay_v4`（2026-10-17 凍結。50,000更新。rl_selfplay_v3 に 55.0% で、緩めた基準で凍結した最初の版）、rl_selfplay_v4 を確定事実の入力プレーン（エンコーダ v2、91枚）へ広げて続けた deduce 系統の `rl_deduce_v1`（2026-10-18 凍結。selfplay 系統から通しで 52,000更新。rl_selfplay_v4 に 66.5%。入力の形式が違うので系統名を分けた）、その続きの `rl_deduce_v2`（2026-10-18 凍結。54,000更新。rl_deduce_v1 に 59.2%）、その続きの `rl_deduce_v3`（2026-10-19 凍結。56,000更新。rl_deduce_v2 に 59.5%）、その続きの `rl_deduce_v4`（2026-10-19 凍結。58,000更新。rl_deduce_v3 に 55.8%）、その続きを Δm=10,000 で1段階回した `rl_deduce_v5`（2026-10-21 凍結。68,000更新。rl_deduce_v4 に 60.2%）、その続きの `rl_deduce_v6`（2026-10-23 凍結。78,000更新。rl_deduce_v5 に 57.5%）、その続きを `--pipeline` 入りで回した `rl_deduce_v7`（2026-10-24 凍結。88,000更新。rl_deduce_v6 に 59.4%〔1,000局〕）、その続きの `rl_deduce_v8`（2026-10-25 凍結。98,000更新。rl_deduce_v7 に 60.0%）、その続きの `rl_deduce_v9`（2026-10-26 凍結。108,000更新。rl_deduce_v8 に 60.2%）、その続きの `rl_deduce_v10`（2026-10-27 凍結。118,000更新。rl_deduce_v9 に 64.2%）、rl_deduce_v9 の 108,000 から学習法を Ataraxos 型の MMD（tsuitate-nn の `--algo mmd`）に替えて 10,000更新回した別系統の `rl_mmd_v1`（2026-10-28 凍結。rl_deduce_v10 に 91.2%）、その続きの `rl_mmd_v2`（2026-10-28 凍結。128,000更新。rl_mmd_v1 に 89.0%）、その続きの `rl_mmd_v3`（2026-10-29 凍結。138,000更新。rl_mmd_v2 に 92.0%）、rl_mmd_v3 から分かれた枝の `rl_mmdv3branch_v1`（2026-10-29 凍結。rl_mmd_v3 の続きの 148,000更新。前の版には勝つが全体では下がったので系統の本流にはしない）、rl_mmd_v3 の続きを MMD の温度 0.2 → 0.4 で回し直した本流の `rl_mmd_v4`（2026-10-30 凍結。148,000更新。rl_mmd_v3 に 90.0%）、rl_mmd_v4 の続きを自己対局の序盤を定跡で強制して（`--open-p 0.25`。tsuitate-bot #114 / tsuitate-nn #18）回した系統の `rl_mmdopen_v1`（2026-10-31 凍結。158,000更新。rl_mmd_v4 に 88.5%。学習の仕方を変えたので系列名を分けた）、その続きの `rl_mmdopen_v2`（2026-10-31 凍結。168,000更新。rl_mmdopen_v1 に 83.0%）、その続きの `rl_mmdopen_v3`（2026-11-01 凍結。178,000更新。rl_mmdopen_v2 に 93.5%）、その続きの `rl_mmdopen_v4`（2026-11-02 凍結。188,000更新。rl_mmdopen_v3 に 90.0%）、その続きの `rl_mmdopen_v5`（2026-11-02 凍結。198,000更新。rl_mmdopen_v4 に 84.5%）、その続きの `rl_mmdopen_v6`（2026-11-03 凍結。208,000更新。rl_mmdopen_v5 に 92.0%）、その続きの `rl_mmdopen_v7`（2026-11-03 凍結。218,000更新。rl_mmdopen_v6 に 91.0%）、rl_mmdopen_v7 から GAE の λ の単位を `attempt+check`（王手をかけた手で λ をかけない。tsuitate-nn #20）に替えて 10,000更新した試験側の `rl_mmdgae_v1`（2026-11-04 凍結。228,000更新。rl_mmdopen_v7 に 79.0%。系列内が有意に下がり詰まされた負けも増えたので本線にはしない）、rl_mmdopen_v7 の続きを λ の単位を戻したまま同じ設定で回した本線の `rl_mmdopen_v8`（2026-11-04 凍結。228,000更新。rl_mmdopen_v7 に 81.5%。成績は試験側とほぼ同じ）、その続きの `rl_mmdopen_v9`（2026-11-05 凍結。238,000更新。rl_mmdopen_v8 に 92.0%）、その続きの `rl_mmdopen_v10`（2026-11-06 凍結。248,000更新。rl_mmdopen_v9 に 86.5%）、その続きの `rl_mmdopen_v11`（2026-11-07 凍結。258,000更新。rl_mmdopen_v10 に 89.0%）、その続きの `rl_mmdopen_v12`（2026-11-07 凍結。268,000更新。rl_mmdopen_v11 に 92.5%）、その続きの `rl_mmdopen_v13`（2026-11-08 凍結。278,000更新。rl_mmdopen_v12 に 97.0%）、その続きの `rl_mmdopen_v14`（2026-11-09 凍結。288,000更新。rl_mmdopen_v13 に 76.5%）、その続きの `rl_mmdopen_v15`（2026-11-10 凍結。298,000更新。rl_mmdopen_v14 に 99.5%）、rl_mmdopen の 286,000 から入力に相手の持ち駒の上界（エンコーダ v3 の `--opp-hand-planes`、101枚）を足して 298,000 まで回した `rl_mmdhand_v1`（2026-11-10 凍結。同じ更新数の rl_mmdopen_v15 に 57.2%〔1,000局〕。入力の形式が違うので系列名を分けた）、rl_mmdhand_v1 から分かれた枝の `rl_mmdhandv1branch_v1`（2026-11-12 凍結。rl_mmdhand_v1 の続きの 308,000更新。前の版には 88.0% で勝つが全体では下がったので系列の本流にはしない）、rl_mmdhand_v1 の続きを、局の 15% を搾取モデル（その時点の本線を相手にゼロから学習した小さいネット。`docs/rl-fixed-opponent.md`）相手のリーグに回して 308,000 まで回した `rl_mmdhandex_v1`（2026-11-12 凍結。rl_mmdhand_v1 に 89.0%。同じ更新数の枝 rl_mmdhandv1branch_v1 とは直接 50.3%〔1,000局〕だが全体のペア差は +1.3pt。学習の仕方を変えたので系列名を分けた）、その続きを、凍結版の checkpoint から本線を相手に育て直した搾取モデルもリーグに足して回した `rl_mmdhandex_v2`（2026-11-13 凍結。318,000更新。rl_mmdhandex_v1 に 97.0%〔1,000局〕）、rl_mmdhandex_v2 から分かれた枝の `rl_mmdhandexv2branch_v1`（2026-11-14 凍結。rl_mmdhandex_v2 の続きを、リーグの学習側の序盤を確率 0.5 で定跡から強制して回した 328,000更新。前の版には 94.5%〔1,000局〕で勝つが全体では下がったので系列の本流にはしない）、本線と重みを共有せず乱数初期化から自己対局だけ・序盤の定跡強制 100%・エンコーダ v4（102枚）で育てた系列の `rl_scratch_v1`（2026-11-17 凍結。26,500更新で rl_mmdhandex_v2 に 62.7%〔3,700局〕。**序盤の定跡を内蔵**していて、毎局1本引いて接触までそのラインを指す）、その続きの `rl_scratch_v2`（2026-11-18 凍結。50,000更新。rl_scratch_v1 に 62.2%〔3,700局〕だが本線の相手への勝率は横ばい。次の学習〔エンコーダ v5 でゼロから〕の物差しとして凍結した。定跡の内蔵は v1 と同じ）、入力をエンコーダ v5（124枚）にして同じやり方でゼロから育てた系列の `rl_scratch5_v1`（2026-11-20 凍結。rl_scratch_v1 と同じ 26,500更新で、rl_scratch_v1 に 62.3%・rl_scratch_v2 に 60.3%・rl_mmdhandex_v2 に 72.3%〔各 3,700局〕。定跡の内蔵は同じ。入力が違うので系列名を分けた）、その続きの `rl_scratch5_v2`（2026-11-21 凍結。50,000更新で run の最後。rl_scratch5_v1 に 60.6%・rl_mmdhandex_v2 に 77.9%〔各 3,700局〕）、同じ設定を**序盤の定跡強制なし**でゼロから育てた `rl_scratch5free_v1`（2026-11-23 凍結。31,000更新で run の最後。定跡は内蔵しない。rl_mmdhandex_v2 に 56.5%・rl_scratch5_v1 に 35.8%〔各 3,700局〕 = 定跡の強制は同じ更新数で 10pt 以上の助けだった）、入力をエンコーダ v6（142枚）にして rl_scratch5 と同じやり方（定跡強制 100%）でゼロから育てた系列の `rl_scratch6_v1`（2026-11-25 凍結。rl_scratch5_v1 と同じ 26,500更新で、rl_scratch5_v1 に 55.4%・rl_scratch5_v2 に 44.9%・rl_mmdhandex_v2 に 79.5%〔各 3,700局〕。定跡の内蔵は同じ。学習環境の行動マスクも `MASK_VERSION` 6 に替わっているので、差が入力の効きかマスクの効きかは分けていない）、その続きの `rl_scratch6_v2`（2026-11-26 凍結。50,000更新で run の最後。rl_scratch6_v1 に 60.8%・同じ更新数の rl_scratch5_v2 に 56.2%・rl_mmdhandex_v2 に 81.2%〔各 3,700局〕）、同じエンコーダ v6 のままネットを 128ch×6ブロックにしてゼロから育てた系列の `rl_scratch6w_v1`（2026-11-27 凍結。25,000更新で、rl_scratch6_v1 に 52.4%・rl_scratch5_v2 に 48.4%〔各 3,700局〕。定跡の内蔵は同じ。GCE で 1更新 256局で回していて MMD の回し方も rl_scratch6 の run と違うので、差がネットの大きさの効きかは分けていない。1手 約37ms）、その続きの `rl_scratch6w_v2`（2026-11-28 凍結。50,000更新で run の最後。同じ更新数の 64ch の rl_scratch6_v2 に 52.5%・rl_scratch6_v1 に 60.3%・rl_scratch5_v2 に 58.9%〔各 3,700局〕。最後の区切りでも伸びていて頭打ちは見えていないが、run はここで打ち切った）、入力をエンコーダ v7（150枚）にし、補助ヘッドを2つ（手の種類ごとの価値・自玉の逃げ場）付けて 128ch×6ブロックでゼロから育てた run の 10,000更新の `rl_scratch7w_v1`（2026-11-28 凍結。今後の run を同じ 10,000更新で比べるための物差し。rl_scratch6_v1 に 46.0%・rl_scratch5_v2 に 43.9%〔各 3,700局〕で、同じ更新数の rl_scratch6w の run より +5.8pt・+7.2pt。定跡の内蔵は同じ）、そのブロック数だけ 8 にしてゼロから育てた run の 10,000更新の `rl_scratch7wb8_v1`（2026-11-29 凍結。深さの比較の物差し。rl_scratch7w_v1 に 48.7%〔3,700局〕で、10,000更新では 6ブロックとほぼ同じ強さ）、rl_scratch7w_v1 の続きの `rl_scratch7w_v2`（2026-11-29 凍結。25,000更新。rl_scratch7w_v1 に 63.2%・同じ更新数の rl_scratch6w_v1 に 59.9%・50,000更新の rl_scratch6w_v2 に 48.3%〔各 3,700局〕）、その続きの `rl_scratch7w_v3`（2026-12-01 凍結。50,000更新。44,100 から学習率 2e-4。rl_scratch7w_v2 に 65.2%・同じ更新数の rl_scratch6w_v2 に 61.7%〔各 3,700局〕。凍結版のマスクは 6 のまま）、rl_scratch7w_v1 の入力だけエンコーダ v8（171枚）に替えてゼロから育てた run の 10,000更新の `rl_scratch8w_v1`（2026-12-01 凍結。同じ 10,000更新で比べるための物差し。rl_scratch7w_v1 に 49.5%〔3,700局〕で、10,000更新では v7 とほぼ同じ強さ。GCE で学習、学習環境も凍結版もマスクは 7。凍結ファイルは `rl::home_knight` の固定コピーも持つ）。どれも既定のガントレットに入れる）。方策ネットの凍結は
   `python3 scripts/freeze_rl.py <N> <日付> "<要約>" models/rl_vN.bin > src/frozen/rl_vN.rs`
   （特化の系列は `--series <系列>` を付けて `models/rl_<系列>_vN.bin` → `src/frozen/rl_<系列>_vN.rs`。
   `SOURCES` の番号は系列をまたいだ凍結の通し番号。**序盤を 100% 強制して学習したネット**は `--open-book models/rl_<系列>_vN.openings.json` を付けて定跡を内蔵させる = `rl_openings.json` の固定コピーを `git show HEAD:rl_openings.json >` で LF のまま置く〔`.gitattributes` で改行を変換しない〕）。
   **方策ネットの凍結の基準（2026-10-17〜）**: Δm の区切りで測り、①直前の版に負け越していない（点推定50%以上で有意な負けがない）
   ②直前の版とのペア差（全体）が有意にマイナスでない、の2つを満たせば凍結してよい（以前は「直前の版に有意に勝ち越す」。
   段階ごとに前の版との差が縮んで凍結できなくなり、次の実験の対照が凍結版で取れなくなるため緩めた。詳細は `docs/frozen-versions.md`）
-  （推論の一式を固定コピー・重みを埋め込み。共有のまま使う `src/model.rs` は
+  （推論の一式を固定コピー・重みは `models/` に置いて sha256 を固定〔上の整理②〕。共有のまま使う `src/model.rs` は
   `SHARED_MODEL_PINS` で pin。同一性確認は `frozen::tests::rl凍結版は元の重みと同じ手を指す`
   が `SOURCES` の rl_ 版を一手ずつ突き合わせる＝登録するだけで検査される。**既定は形式ごとに最新の1版**
   〔2026-11-29〜。凍結ファイルのコード部分と重みの大きさが同じ版を1組にまとめる。全版を直列に回すと 75 版で
@@ -795,10 +815,8 @@
   生成物に `env::var(` が残ったら生成時に失敗し、`frozen/mod.rs` のテストも落ちる。
   思考予算は `EstimatorVN::with_budget_ms(seed, ms)` で明示的に渡す）、
   `frozen/mod.rs` の `pub mod` と **`SOURCES`**・`strategy::make`/`make_seeded`・
-  `arena.yml` の baselines 既定値へ登録する（**`checkpoint-arena.yml` の
-  `opponent` 既定値・`checkpoint-arena/deck.json` の `opponent` も同じ
-  チェックリストで更新する**。`bin/checkpoint_arena` は `frozen::SOURCES` を
-  引くので、そちらの手動更新はもう要らない。
+  `arena.yml` の baselines 既定値へ登録する（`bin/checkpoint_arena` は `frozen::SOURCES` を
+  引くので、そちらの手動更新は要らない。
   未使用 import / 未到達コードの警告は `lib.rs` の
   `pub mod frozen;` に付けた `#[allow(...)]` が版を問わず抑止するので、
   凍結ファイル側でもここでも何もしなくてよい）。**生成後は同一性確認**として、①スクリプトを再実行して

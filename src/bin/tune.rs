@@ -13,7 +13,7 @@
 //! 注意: 推定器の時間打ち切り（壁時計）は決定論化できないため完全一致はしない。
 //!
 //! 使い方:
-//!   cargo run --release --bin tune -- [反復数=40] [評価あたり対局数=60] [基準...=estimator_v7]
+//!   cargo run --release --bin tune -- [反復数=40] [評価あたり対局数=60] [基準...=estimator_v14]
 //!
 //! シナリオ目的モード（TUNE_OBJECTIVE=scenario）:
 //!   TUNE_OBJECTIVE=scenario cargo run --release --bin tune -- [反復数=40] [シナリオあたり試行数=10]
@@ -350,7 +350,7 @@ fn build_objective(args: &[String]) -> Result<Objective, String> {
             let baselines: Vec<String> = if args.len() > 3 {
                 args[3..].to_vec()
             } else {
-                vec!["estimator_v7".into()]
+                vec!["estimator_v14".into()]
             };
             for name in &baselines {
                 if strategy::make(name).is_none() {

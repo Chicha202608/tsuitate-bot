@@ -15,11 +15,13 @@
 
 凍結版は **推論の一式を固定コピーとして持つ**（estimator の凍結と同じ考え方）:
 - `src/rl/action.rs`（行動の符号化・マスク）・`src/rl/encode.rs`（観測のテンソル化）・
-  `src/rl/policy_net.rs`（手書きの推論）をテストを落として部分モジュールへ入れる。
+  `src/rl/policy_net.rs`（手書きの推論）・`src/rl/home_knight.rs`（エンコーダ v8 の桂の居場所。
+  2026-12-01、rl_scratch8w_v1 から）をテストを落として部分モジュールへ入れる。
   以後 `src/rl/` を改良しても凍結版の挙動は変わらない
 - テンソル化が使う手数・反則の上限（`selfplay::MAX_PLIES` / `MAX_FOULS`）は凍結時点の値で埋め込む
   （上限を変えると入力の正規化が変わるため）
-- 重みは `include_bytes!` でバイナリに埋め込み、sha256 をテストで検査する
+- 重みは `frozen::frozen_weights!` で取る（既定は実行時に `models/` から読み、feature `embed-weights` で
+  バイナリに埋め込む）。sha256 は読み込み時とテストで検査する
 - サンプリング（softmax から seed つきで引く）は `src/rl/policy.rs` の `rl_policy:` と同じ手順
   （マスクは凍結時点の `action::legal_mask`。rl_v22 以前は旧マスク＝`rl_policy_basic:` と同じ）
 - 共有のまま使うのはルールエンジン（board / shogi）・観測（observation）・自駒の再構成（model）・
@@ -52,6 +54,7 @@ def body(path: str) -> str:
     src = src.replace("crate::rl::action::", "super::action::")
     src = src.replace("crate::rl::encode::", "super::encode::")
     src = src.replace("crate::rl::policy_net::", "super::policy_net::")
+    src = src.replace("crate::rl::home_knight::", "super::home_knight::")
     return src
 
 
@@ -223,23 +226,29 @@ def main() -> None:
         f"const MAX_FOULS: u32 = {max_fouls};\nconst MAX_PLIES: u32 = {max_plies};",
     )
     policy_net = body("src/rl/policy_net.rs")
+    # エンコーダ v8 の「相手の初期配置の桂の居場所」。encode が呼ぶので一緒に固定コピーにする
+    home_knight = body("src/rl/home_knight.rs")
     # エンコーダ v6 の「締めた相手玉の候補」は共有の `src/deduce_king.rs` を呼ぶ。凍結版がこれを共有のまま使うなら、
     # deduce と同じく pin しておく（変えると v6 のネットのテンソルが変わる）
     if "crate::deduce_king::" in encode and '"src/deduce_king.rs"' not in (ROOT / "src/frozen/mod.rs").read_text():
         sys.exit("エンコーダが src/deduce_king.rs を呼んでいる。先に frozen/mod.rs の SHARED_MODEL_PINS に "
                  "src/deduce_king.rs を足す（src/deduce.rs の項と同じ形）")
-    for name, src in (("action", action), ("encode", encode), ("policy_net", policy_net)):
+    for name, src in (("action", action), ("encode", encode), ("policy_net", policy_net), ("home_knight", home_knight)):
         if "env::var(" in src:
             sys.exit(f"{name} が実行時 env を読んでいる（凍結版は読まない）")
         if "crate::rl::" in src or "crate::selfplay::" in src:
             sys.exit(f"{name} に凍結されない依存が残っている")
 
-    rel_weights = "../../" + weights
+    # 重みは `frozen::frozen_weights!` が `models/<ファイル名>` から取る（既定は実行時に読み、
+    # feature `embed-weights` で埋め込む）。models/ の直下に置くこと
+    if not weights.startswith("models/") or "/" in weights[len("models/"):]:
+        sys.exit(f"重みは models/ の直下に置く: {weights}")
+    weights_file = weights[len("models/"):]
     out = f"""//! **{label}**（{date}）: 方策ネット（DeepNash 路線の R-NaD）。{summary}
 //!
 //! `scripts/freeze_rl.py` が生成した。**編集しない**（改善は `src/rl/` で行う）。
 //! 推論の一式（行動の符号化・観測のテンソル化・手書きの推論）は凍結時点の固定コピーで、
-//! 重みは `{weights}` をバイナリに埋め込む（sha256 `{sha}`）。
+//! 重みは `{weights}` （既定は実行時に読む。feature `embed-weights` で埋め込む。sha256 `{sha}`）。
 //! 探索なしで1手 約10ms。思考予算・実行時 env は持たない。
 
 #![allow(clippy::all)]
@@ -253,14 +262,16 @@ use crate::observation::ObservationLog;
 use crate::protocol::PlayerView;
 use crate::strategy::Strategy;
 
-/// 埋め込んだ重み
-const WEIGHTS: &[u8] = include_bytes!("{rel_weights}");
-/// 埋め込んだ重みの sha256（凍結時点の値。テストで検査する）
+/// 重み（既定は実行時に `models/` から読む。feature `embed-weights` で埋め込む = `frozen::frozen_weights`）
+fn weights() -> std::borrow::Cow<'static, [u8]> {{
+    crate::frozen::frozen_weights!("{weights_file}", WEIGHTS_SHA256)
+}}
+/// 重みの sha256（凍結時点の値。テストで検査する）
 pub const WEIGHTS_SHA256: &str = "{sha}";
 
 fn net() -> &'static policy_net::PolicyNet {{
     static NET: OnceLock<policy_net::PolicyNet> = OnceLock::new();
-    NET.get_or_init(|| policy_net::PolicyNet::from_bytes(WEIGHTS).expect("凍結版の重みが読めない"))
+    NET.get_or_init(|| policy_net::PolicyNet::from_bytes(&weights()).expect("凍結版の重みが読めない"))
 }}
 
 /// {label} の戦略（`strategy::make("{strat}")`）。softmax からサンプリングする
@@ -333,6 +344,10 @@ pub mod action {{
 pub mod encode {{
 {indent(encode)}}}
 
+/// 相手の初期配置の桂の居場所（`src/rl/home_knight.rs` の凍結時点の固定コピー。エンコーダ v8 が呼ぶ）
+pub mod home_knight {{
+{indent(home_knight)}}}
+
 /// 手書きの推論（`src/rl/policy_net.rs` の凍結時点の固定コピー）
 pub mod policy_net {{
 {indent(policy_net)}}}
@@ -344,7 +359,7 @@ mod tests {{
     #[test]
     fn 埋め込んだ重みは凍結時点のもの() {{
         use sha2::{{Digest, Sha256}};
-        let got: String = Sha256::digest(WEIGHTS).iter().map(|b| format!("{{b:02x}}")).collect();
+        let got: String = Sha256::digest(&weights()).iter().map(|b| format!("{{b:02x}}")).collect();
         assert_eq!(got, WEIGHTS_SHA256);
         assert!(net().forward(&vec![0.0; net().planes() * 81]).0.len() == action::NUM_ACTIONS);
     }}

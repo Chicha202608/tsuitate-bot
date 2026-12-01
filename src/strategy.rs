@@ -5,7 +5,7 @@
 //! - `Heuristic`: サイト内蔵の簡易botと同じ「前進を好むヒューリスティック＋乱数」
 //! - `EstimatorStrategy`: 観測履歴から相手局面の粒子集合を維持し（estimator.rs）、
 //!   候補手を粒子平均で評価する
-//! - `estimator_v6` … `estimator_v14`: `frozen/` の凍結版（アリーナの基準）
+//! - `estimator_v10` / `estimator_v14`: `frozen/` の凍結版（v10 は webhook 版 bot の既定、v14 はアリーナの歩哨）
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -166,29 +166,8 @@ pub fn make_seeded(name: &str, seed: u64) -> Option<Box<dyn Strategy + Send>> {
                 Some(seed),
             )))
         }
-        "estimator_v6" => Some(Box::new(
-            crate::frozen::estimator_v6::EstimatorV6::with_seed(seed),
-        )),
-        "estimator_v7" => Some(Box::new(
-            crate::frozen::estimator_v7::EstimatorV7::with_seed(seed),
-        )),
-        "estimator_v8" => Some(Box::new(
-            crate::frozen::estimator_v8::EstimatorV8::with_seed(seed),
-        )),
-        "estimator_v9" => Some(Box::new(
-            crate::frozen::estimator_v9::EstimatorV9::with_seed(seed),
-        )),
         "estimator_v10" => Some(Box::new(
             crate::frozen::estimator_v10::EstimatorV10::with_seed(seed),
-        )),
-        "estimator_v11" => Some(Box::new(
-            crate::frozen::estimator_v11::EstimatorV11::with_seed(seed),
-        )),
-        "estimator_v12" => Some(Box::new(
-            crate::frozen::estimator_v12::EstimatorV12::with_seed(seed),
-        )),
-        "estimator_v13" => Some(Box::new(
-            crate::frozen::estimator_v13::EstimatorV13::with_seed(seed),
         )),
         "estimator_v14" => Some(Box::new(
             crate::frozen::estimator_v14::EstimatorV14::with_seed(seed),
@@ -262,6 +241,7 @@ pub fn make_seeded(name: &str, seed: u64) -> Option<Box<dyn Strategy + Send>> {
         "rl_scratch7wb8_v1" => Some(Box::new(crate::frozen::rl_scratch7wb8_v1::RlScratch7wb8V1::with_seed(seed))),
         "rl_scratch7w_v2" => Some(Box::new(crate::frozen::rl_scratch7w_v2::RlScratch7wV2::with_seed(seed))),
         "rl_scratch7w_v3" => Some(Box::new(crate::frozen::rl_scratch7w_v3::RlScratch7wV3::with_seed(seed))),
+        "rl_scratch8w_v1" => Some(Box::new(crate::frozen::rl_scratch8w_v1::RlScratch8wV1::with_seed(seed))),
         "rl_mmdv3branch_v1" => Some(Box::new(crate::frozen::rl_mmdv3branch_v1::RlMmdv3branchV1::with_seed(seed))),
         "rl_nyugyoku_v1" => Some(Box::new(crate::frozen::rl_nyugyoku_v1::RlNyugyokuV1::with_seed(seed))),
         "rl_nyugyoku_v2" => Some(Box::new(crate::frozen::rl_nyugyoku_v2::RlNyugyokuV2::with_seed(seed))),
@@ -365,14 +345,7 @@ pub fn make(name: &str) -> Option<Box<dyn Strategy + Send>> {
                 Some(idx),
             )))
         }
-        "estimator_v6" => Some(Box::new(crate::frozen::estimator_v6::EstimatorV6::new())),
-        "estimator_v7" => Some(Box::new(crate::frozen::estimator_v7::EstimatorV7::new())),
-        "estimator_v8" => Some(Box::new(crate::frozen::estimator_v8::EstimatorV8::new())),
-        "estimator_v9" => Some(Box::new(crate::frozen::estimator_v9::EstimatorV9::new())),
         "estimator_v10" => Some(Box::new(crate::frozen::estimator_v10::EstimatorV10::new())),
-        "estimator_v11" => Some(Box::new(crate::frozen::estimator_v11::EstimatorV11::new())),
-        "estimator_v12" => Some(Box::new(crate::frozen::estimator_v12::EstimatorV12::new())),
-        "estimator_v13" => Some(Box::new(crate::frozen::estimator_v13::EstimatorV13::new())),
         "estimator_v14" => Some(Box::new(crate::frozen::estimator_v14::EstimatorV14::new())),
         "rl_v15" => Some(Box::new(crate::frozen::rl_v15::RlV15::new())),
         "rl_v16" => Some(Box::new(crate::frozen::rl_v16::RlV16::new())),
@@ -443,6 +416,7 @@ pub fn make(name: &str) -> Option<Box<dyn Strategy + Send>> {
         "rl_scratch7wb8_v1" => Some(Box::new(crate::frozen::rl_scratch7wb8_v1::RlScratch7wb8V1::new())),
         "rl_scratch7w_v2" => Some(Box::new(crate::frozen::rl_scratch7w_v2::RlScratch7wV2::new())),
         "rl_scratch7w_v3" => Some(Box::new(crate::frozen::rl_scratch7w_v3::RlScratch7wV3::new())),
+        "rl_scratch8w_v1" => Some(Box::new(crate::frozen::rl_scratch8w_v1::RlScratch8wV1::new())),
         "rl_mmdv3branch_v1" => Some(Box::new(crate::frozen::rl_mmdv3branch_v1::RlMmdv3branchV1::new())),
         "rl_nyugyoku_v1" => Some(Box::new(crate::frozen::rl_nyugyoku_v1::RlNyugyokuV1::new())),
         "rl_nyugyoku_v2" => Some(Box::new(crate::frozen::rl_nyugyoku_v2::RlNyugyokuV2::new())),
@@ -15128,19 +15102,12 @@ pub(crate) mod tests {
     #[test]
     fn make_knows_frozen_versions() {
         assert!(make("estimator").is_some());
-        assert!(make("estimator_v6").is_some());
-        assert!(make("estimator_v7").is_some());
-        assert!(make("estimator_v8").is_some());
-        assert!(make("estimator_v9").is_some());
         assert!(make("estimator_v10").is_some());
-        assert!(make("estimator_v11").is_some());
-        assert!(make("estimator_v12").is_some());
-        assert!(make_seeded("estimator_v12", 1).is_some());
-        assert!(make("estimator_v13").is_some());
-        assert!(make_seeded("estimator_v13", 1).is_some());
+        assert!(make_seeded("estimator_v10", 1).is_some());
         assert!(make("estimator_v14").is_some());
         assert!(make_seeded("estimator_v14", 1).is_some());
         // 破棄済みの凍結版は登録されていない
         assert!(make("estimator_v5").is_none());
+        assert!(make("estimator_v13").is_none());
     }
 }

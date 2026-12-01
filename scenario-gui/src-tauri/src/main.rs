@@ -41,17 +41,11 @@ const ENGINES: &[&str] = &[
     "rl_scratch7wb8_v1",
     "rl_scratch7w_v2",
     "rl_scratch7w_v3",
+    "rl_scratch8w_v1",
     "rl_v16",
     "rl_v15",
     "estimator_v14",
-    "estimator_v13",
-    "estimator_v12",
-    "estimator_v11",
     "estimator_v10",
-    "estimator_v9",
-    "estimator_v8",
-    "estimator_v7",
-    "estimator_v6",
     "heuristic",
 ];
 

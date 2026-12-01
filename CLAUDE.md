@@ -10,7 +10,7 @@
 | --- | --- |
 | 評価ノブ（`TSUITATE_*`）の既定値と、なぜその値なのか | `docs/knobs.md` |
 | アリーナ・checkpoint arena・SPSA の詳しい回し方 | `docs/arena-ops.md` |
-| 凍結版 v6〜v14 の内容と凍結時の成績 | `docs/frozen-versions.md` |
+| 凍結版 v6〜v14 の内容と凍結時の成績（v6〜v9・v11〜v13 のコードは 2026-12-01 に破棄） | `docs/frozen-versions.md` |
 | 診断バイナリと P0 調査（#19/#24/#28/#31/#34/#36/#40）の判定 | `docs/diagnostics.md` |
 | `bin/analyze` の各集計セクションの定義と実測 | `docs/analyze-metrics.md` |
 | NN の段階①〜④の現状と再学習の手順 | `docs/nn-direction.md` |
@@ -50,7 +50,7 @@
   有意に勝ち越すことを確認する**（既定の対象は rl_v15 以降の方策ネット＋歩哨の estimator_v14。v9〜v13 は 2026-09-30 に既定から外した＝方策ネットが全版に大差で勝ち越し、判別力がないため）。
   **実行はローカルでなく GitHub Actions**（`.github/workflows/arena.yml`。
   **通常のコード push では走らない**）:
-  `gh workflow run arena.yml --ref <ブランチ> -f games=100 -f candidate=estimator -f baselines="estimator_v13 estimator_v14"`、
+  `gh workflow run arena.yml --ref <ブランチ> -f games=100 -f candidate=estimator -f baselines="estimator_v14 rl_v30"`、
   `gh` が無ければ `.github/ci/arena.request.json` を書いて push（例は
   `arena.request.example.json`。削除の push は plan が全ジョブをスキップする）。
   - 局数は当面 **100 を既定**（50%付近の信頼区間は 100局で±10pt / 200局で±7pt /
@@ -73,7 +73,10 @@
   checkpoint arena（issue #19）。**破滅検出器としては不合格**（2026-08-24 の実測で
   通常 arena と符号が逆・コスト優位も無し）。`arena-var` だけは通常 arena の相方として
   現役（1行=1対局の記録2本から局ごとのペア差の分散・MDE を出す）。
-  詳細は `docs/arena-ops.md` と `docs/checkpoint-arena-p0.md`
+  詳細は `docs/arena-ops.md` と `docs/checkpoint-arena-p0.md`。
+  専用ワークフロー `checkpoint-arena.yml` は 2026-12-01 に消した（既定の組が破棄した
+  estimator_v12 / v13 を指していた。バイナリは残してある）。issue #40 の `arena-balance` は
+  事前登録の相手が {estimator_v13, estimator_v14} なので、v13 を破棄した今は登録どおりには回せない
 - `cargo run --release --bin tune -- [反復数] [評価あたり対局数] [基準...]` — 評価パラメータ
   （`strategy::EvalParams`）の SPSA 自動チューニング。目的関数はアリーナのスコア率、
   `TUNE_OBJECTIVE=scenario` / `scenario_score` でシナリオ側にも切り替えられる。
@@ -227,25 +230,31 @@
   只取られ・詰み逃しに加えて、**被詰めろオラクル**（相手が実行してこなくても
   自玉の受けを測れる）・**詰み経済**（#28）・**王手中の反則経済**（#31）・
   **連続王手の起点**（#34）のセクションを常設する。
-  **analyze に集計行を足したら `arena.yml` と `check-economy.yml` のフィルタも直す**
+  **analyze に集計行を足したら `arena.yml` のフィルタも直す**
   （集計行だけを拾う grep なので、足しただけでは CI に出ない）。
   各セクションの定義・門・実測ベースラインは **`docs/analyze-metrics.md`**
-- **診断バイナリ（runtime には何も入らない計測専用）** — 一覧・契約・実測・判定は
-  **`docs/diagnostics.md`**。専用ワークフローはどれも**通常のコード push では走らない**。
+- **診断バイナリ（runtime には何も入らない計測専用）** — 契約・実測・判定の記録は
+  **`docs/diagnostics.md`**。
+  **estimator 専用の診断バイナリ 28本とその専用ワークフローは 2026-12-01 に消した**
+  （estimator はもう改良しないため。記録は docs に残っていて、コードは git 履歴から戻せる）:
   - 詰み経済 #28: `mate_probe` / `mate_continue`（`mate-economy.yml`）
   - 王手中の反則経済 #31: `check_probe` / `check_policy` / `check_price` /
     `check_continue`（`check-economy.yml`）
   - 被王手の前の準備 #34: `check_prep_probe`（`check-prep.yml`）
-  - 王手駒仮説の希釈 #36: `check_belief_probe` ＋ オラクル arm（`check-belief.yml`）
-  - 人手採点の残差ランカー #24: `export_eval_rank_data` ＋
-    `scripts/eval_rank/fit_residual.py`
+  - 王手駒仮説の希釈 #36: `check_belief_probe`（`check-belief.yml`）
+  - 人手採点の残差ランカー #24: `export_eval_rank_data`（`scripts/eval_rank/fit_residual.py` は残っているが入力を作れない）
   - 戦力投資 #40: `investment_probe`
-  - 較正プローブ（粒子不要で一瞬）: `king_cands` / `eval_features` /
-    `collision_probe` / `pawn_push_probe` / `anchor_probe` / `capturer_probe` /
-    `mine_check`。**施策を実装する前にここで発火母数を測る**（発火が数%未満なら
-    アリーナ 104局×2 でも suite でも原理的に判定できない）
-  - 信念の質（重い・少数の記録に対してだけ）: `belief_probe` / `king_probe` /
-    `export_belief_data`
+  - 較正プローブ: `eval_features` / `collision_probe` / `pawn_push_probe` / `anchor_probe` /
+    `capturer_probe` / `mine_check`
+  - 信念の質: `belief_probe` / `king_probe` / `export_belief_data`
+  - その他の単発の計測: `effect_cost` / `flee_probe` / `recapture_probe` / `rank_probe` /
+    `probe_weights` / `eval_candidates` / `synth_check` / `window_search` / `replay_health`
+
+  共有定義のモジュール（`check_economy.rs` / `check_policy.rs` / `check_belief.rs` / `check_prep.rs` /
+  `mate_economy.rs` / `eval_rank.rs` など）は `bin/analyze` が使うものがあるので lib に残してある。
+  下の「アーキテクチャ」でこれらのバイナリ名が出てくる箇所は、当時の用途の記録として読むこと。
+  残っている診断:
+  - 演繹の検査（粒子不要で一瞬）: `king_cands` / `locked_pawns`
   - 探索（rl_search）の手番ごとの効き（重い）: `search_probe` ＋
     `scripts/search_probe/report.py`。真の局面からの指し継ぎを正解の代わりにして、
     探索の情報が粒子・相手モデル・価値ヘッドのどの段で落ちるかを分ける。
@@ -354,10 +363,8 @@
     時間切れ0・消費13.9%・残り最小300秒）。900 へ絞ると −14.5pt、8000 へ増やしても
     +0.5pt（飽和）なので、**もう強さの調整ノブではない**。
     候補側だけ変えたいとき（版比較・スイープ）は `TSUITATE_CAND_THINK_BUDGET_MS`
-    を使う。**ただし v12 / v13 はこの名前も読む**（凍結時に持ち込んだまま。
-    2026-08-19 に判明、凍結後は編集しない方針で残置）ので、v12/v13 相手の
-    予算スイープは両側が動く。v6〜v11 と v14 以降は読まない（v14 から
-    `freeze_estimator.py` がこの名前を落とす）
+    を使う。残してある凍結版（v10 / v14）はこの名前を読まない（読んでいた v12 / v13 は
+    2026-12-01 に破棄した。v14 から `freeze_estimator.py` がこの名前を落とす）
   - **評価ノブ（`TSUITATE_*`）は約 150 個ある。全量・既定値・採否の実測は
     `docs/knobs.md`**。ここには運用に要るものだけ挙げる。押さえておく規約:
     - **既定値がそのまま現行挙動**。`0` / `off` のノブは実装だけ残した不採用・保留で、
@@ -365,7 +372,7 @@
     - 設定の解釈は `config.rs` が構成境界で**一度だけ**行い、以後は
       `StrategyConfig` を見る。ノブを足したら `STRATEGY_ENV_KEYS` へ通すこと
       （通し忘れは `cargo test` が落とす）
-    - **凍結版 v6〜v14 は凍結時点で読んでいた env を今も読む**（一覧は
+    - **estimator の凍結版（残っているのは v10 と v14）は凍結時点で読んでいた env を今も読む**（一覧は
       `frozen::env_keys_in_source(name)`）。`-f env=` は両側に効くので、
       候補側だけなら `-f cand_env=` / `ARENA_CAND_KNOBS`。**v15 以降は読まない**
     - 採否の基準は「**同一コミットのペア**で scenario suite ＋ アリーナ・
@@ -730,6 +737,17 @@
   v13 としては凍結していない**（凍結版を増やすと以後の改善判定が鈍るため）。
   粒子数・読み幅は `SearchBudget`（`TSUITATE_THINK_BUDGET_MS` 由来）に比例
 - `frozen/` — アリーナ比較の基準となる凍結版戦略。
+  **2026-12-01 の整理**（`target/` が 44GB まで膨らんだのが発端）:
+  ①**estimator の凍結版は v10 と v14 だけ残した**（v10 = webhook 版 bot の既定の戦略
+  `TSUITATE_WEBHOOK_STRATEGY`、v14 = ガントレットの歩哨）。v6〜v9・v11〜v13 は破棄した
+  （`strategy::make` は `None` を返す。この節の下のほうに出てくる v12・v13 の話は当時の記録）。
+  ②**方策ネットの凍結版の重みは埋め込まず、実行時に `models/` から読む**（`frozen::frozen_weights!`）。
+  以前は全版を `include_bytes!` で埋め込んでいて、戦略を作るバイナリ1本ごとに全版の重み
+  （77版で約 200MB）が入り、release のバイナリ 19本が各 216MB・`target/release` が 9.5GB あった。
+  読む場所は**ビルドしたリポジトリの `models/`**（`CARGO_MANIFEST_DIR`）で、読んだ重みの sha256 を
+  凍結時点の値と照合する（違えば止まる）。**ビルドした場所で動かすかぎり何も変わらない**
+  （手元・CI・本番の VPS はどれもリポジトリの中でビルドして動かす）。バイナリだけを別の場所へ
+  持っていくなら `--features embed-weights` で従来どおり埋め込む（`rl-env/` の wheel はこれを付けてある）。
   `SOURCES`（凍結版ソースの**一箇所管理**。監査とガードが引く）/
   `env_keys_in_source(name)`（その版が読む env）/ `versions_using(module)`
   （共有モジュールを呼ぶ版）/ `SHARED_MODEL_PINS`（共有モデルの sha256）を持つ。
@@ -772,7 +790,7 @@
   **方策ネットの凍結の基準（2026-10-17〜）**: Δm の区切りで測り、①直前の版に負け越していない（点推定50%以上で有意な負けがない）
   ②直前の版とのペア差（全体）が有意にマイナスでない、の2つを満たせば凍結してよい（以前は「直前の版に有意に勝ち越す」。
   段階ごとに前の版との差が縮んで凍結できなくなり、次の実験の対照が凍結版で取れなくなるため緩めた。詳細は `docs/frozen-versions.md`）
-  （推論の一式を固定コピー・重みを埋め込み。共有のまま使う `src/model.rs` は
+  （推論の一式を固定コピー・重みは `models/` に置いて sha256 を固定〔上の整理②〕。共有のまま使う `src/model.rs` は
   `SHARED_MODEL_PINS` で pin。同一性確認は `frozen::tests::rl凍結版は元の重みと同じ手を指す`
   が `SOURCES` の rl_ 版を一手ずつ突き合わせる＝登録するだけで検査される。**既定は形式ごとに最新の1版**
   〔2026-11-29〜。凍結ファイルのコード部分と重みの大きさが同じ版を1組にまとめる。全版を直列に回すと 75 版で
@@ -795,10 +813,8 @@
   生成物に `env::var(` が残ったら生成時に失敗し、`frozen/mod.rs` のテストも落ちる。
   思考予算は `EstimatorVN::with_budget_ms(seed, ms)` で明示的に渡す）、
   `frozen/mod.rs` の `pub mod` と **`SOURCES`**・`strategy::make`/`make_seeded`・
-  `arena.yml` の baselines 既定値へ登録する（**`checkpoint-arena.yml` の
-  `opponent` 既定値・`checkpoint-arena/deck.json` の `opponent` も同じ
-  チェックリストで更新する**。`bin/checkpoint_arena` は `frozen::SOURCES` を
-  引くので、そちらの手動更新はもう要らない。
+  `arena.yml` の baselines 既定値へ登録する（`bin/checkpoint_arena` は `frozen::SOURCES` を
+  引くので、そちらの手動更新は要らない。
   未使用 import / 未到達コードの警告は `lib.rs` の
   `pub mod frozen;` に付けた `#[allow(...)]` が版を問わず抑止するので、
   凍結ファイル側でもここでも何もしなくてよい）。**生成後は同一性確認**として、①スクリプトを再実行して

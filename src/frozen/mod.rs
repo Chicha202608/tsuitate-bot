@@ -1,9 +1,9 @@
 //! 凍結した過去バージョンの戦略。
 //!
 //! アリーナ（bin/arena.rs）のガントレット比較の基準として挙動を固定する。
-//! 新戦略の合格条件は凍結版への勝ち越し。**既定の対象は v9 以降**
-//! （v1〜v5 は破棄済み。v6〜v8 は勝率が飽和して検出力がないため既定から除外。
-//! コードは残してあるので明示指定すれば対戦できる）。
+//! 新戦略の合格条件は凍結版への勝ち越し。**既定の対象は方策ネットの rl_v15 以降＋歩哨の estimator_v14**。
+//! estimator の凍結版で残してあるのは v10（webhook 版 bot の既定の戦略）と v14 だけで、
+//! v1〜v9・v11〜v13 は破棄済み（v6〜v9・v11〜v13 は 2026-12-01。成績は docs/frozen-versions.md）。
 //! 非推移性（新しい版に勝つが一つ前に負ける）を検出するため、対象は複数置く。
 //!
 //! 運用ルール:
@@ -13,14 +13,50 @@
 //! - ルールエンジン（shogi.rs / board.rs）と観測（observation.rs）は共有する
 //!   （ルールのバグ修正は全バージョンに反映されるべきなので）
 
-pub mod estimator_v6;
-pub mod estimator_v7;
-pub mod estimator_v8;
-pub mod estimator_v9;
+/// 方策ネットの凍結版の重み（`models/<ファイル名>`）。
+///
+/// **既定は実行時に読む**（2026-12-01）。以前は全版を `include_bytes!` で埋め込んでいて、
+/// 戦略を作るバイナリ1本ごとに全版の重み（76版で約 200MB）が入り、`target/` が
+/// release だけで約 10GB になっていた。読む場所は**ビルドしたリポジトリの `models/`**
+/// （`CARGO_MANIFEST_DIR`）なので、ビルドした場所で動かすかぎり（手元・CI・本番の VPS）
+/// 何も変わらない。読んだ重みは sha256 を凍結時点の値と照合する（違えば止まる）ので、
+/// 埋め込みと同じ重みで動くことは実行時にも保証される。
+///
+/// バイナリを別の場所へ持っていく用途（配布する wheel など）は feature `embed-weights` で
+/// 従来どおり埋め込む。
+#[cfg(feature = "embed-weights")]
+macro_rules! frozen_weights {
+    ($file:literal, $sha:expr) => {
+        std::borrow::Cow::Borrowed(
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/models/", $file)) as &'static [u8],
+        )
+    };
+}
+#[cfg(not(feature = "embed-weights"))]
+macro_rules! frozen_weights {
+    ($file:literal, $sha:expr) => {
+        std::borrow::Cow::<'static, [u8]>::Owned(crate::frozen::read_weights($file, $sha))
+    };
+}
+pub(crate) use frozen_weights;
+
+/// `models/<file>` を読み、sha256 が凍結時点の値と一致することを確かめる（[`frozen_weights`] の実行時読み込み）。
+#[cfg(not(feature = "embed-weights"))]
+pub(crate) fn read_weights(file: &str, want_sha256: &str) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let path = format!("{}/models/{file}", env!("CARGO_MANIFEST_DIR"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| {
+        panic!(
+            "凍結版の重み {path} が読めない（{e}）。ビルドしたリポジトリの models/ が要る。\
+             別の場所で動かすなら --features embed-weights でビルドする"
+        )
+    });
+    let got: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(got, want_sha256, "凍結版の重み {path} が凍結時点と違う");
+    bytes
+}
+
 pub mod estimator_v10;
-pub mod estimator_v11;
-pub mod estimator_v12;
-pub mod estimator_v13;
 pub mod estimator_v14;
 /// v15 以降は方策ネット（DeepNash 路線）。推論の一式を固定コピーで持つ（`scripts/freeze_rl.py`）
 pub mod rl_v15;
@@ -114,14 +150,10 @@ pub const HERMETIC_FROM: u32 = 15;
 /// 凍結版のソース（**compile-time に埋め込む**）。監査（どの env を読むか・
 /// 共有依存が何か）と hermetic ガードが使う。版を足したらここにも足すこと。
 pub const SOURCES: &[(u32, &str, &str)] = &[
-    (6, "estimator_v6", include_str!("estimator_v6.rs")),
-    (7, "estimator_v7", include_str!("estimator_v7.rs")),
-    (8, "estimator_v8", include_str!("estimator_v8.rs")),
-    (9, "estimator_v9", include_str!("estimator_v9.rs")),
+    // estimator の凍結版は v10（webhook 版 bot の既定の戦略）と v14（ガントレットの歩哨）だけ残してある。
+    // v6〜v9・v11〜v13 は 2026-12-01 に破棄した（方策ネットが全版に大差で勝ち越していて、
+    // どこからも使っていなかった。番号は詰めない。成績は docs/frozen-versions.md と git 履歴）
     (10, "estimator_v10", include_str!("estimator_v10.rs")),
-    (11, "estimator_v11", include_str!("estimator_v11.rs")),
-    (12, "estimator_v12", include_str!("estimator_v12.rs")),
-    (13, "estimator_v13", include_str!("estimator_v13.rs")),
     (14, "estimator_v14", include_str!("estimator_v14.rs")),
     (15, "rl_v15", include_str!("rl_v15.rs")),
     (16, "rl_v16", include_str!("rl_v16.rs")),
@@ -533,18 +565,14 @@ mod tests {
         }
         // 観測からの演繹は estimator の v8〜v14 と、エンコーダ v2 の方策ネット（rl_deduce_v1〜）が使う
         let deduce_users = versions_using("deduce");
-        for name in ["estimator_v8", "estimator_v9", "estimator_v10", "estimator_v11", "estimator_v12", "estimator_v13", "estimator_v14", "rl_deduce_v1", "rl_deduce_v2", "rl_deduce_v3", "rl_deduce_v4", "rl_deduce_v5", "rl_deduce_v6", "rl_deduce_v7", "rl_deduce_v8", "rl_deduce_v9", "rl_deduce_v10", "rl_mmd_v1", "rl_mmd_v2", "rl_mmd_v3", "rl_mmd_v4", "rl_mmdopen_v1", "rl_mmdopen_v2", "rl_mmdopen_v3", "rl_mmdopen_v4", "rl_mmdopen_v5", "rl_mmdopen_v6", "rl_mmdopen_v7", "rl_mmdopen_v8", "rl_mmdopen_v9", "rl_mmdopen_v10", "rl_mmdopen_v11", "rl_mmdopen_v12", "rl_mmdopen_v13", "rl_mmdopen_v14", "rl_mmdopen_v15", "rl_mmdhand_v1", "rl_mmdhandv1branch_v1", "rl_mmdhandex_v1", "rl_mmdhandex_v2", "rl_mmdhandexv2branch_v1", "rl_mmdgae_v1", "rl_mmdv3branch_v1", "rl_scratch_v1", "rl_scratch_v2", "rl_scratch5_v1", "rl_scratch5_v2", "rl_scratch5free_v1", "rl_scratch6_v1", "rl_scratch6_v2", "rl_scratch6w_v1", "rl_scratch6w_v2", "rl_scratch7w_v1", "rl_scratch7wb8_v1", "rl_scratch7w_v2", "rl_scratch7w_v3", "rl_scratch8w_v1"] {
+        for name in ["estimator_v10", "estimator_v14", "rl_deduce_v1", "rl_deduce_v2", "rl_deduce_v3", "rl_deduce_v4", "rl_deduce_v5", "rl_deduce_v6", "rl_deduce_v7", "rl_deduce_v8", "rl_deduce_v9", "rl_deduce_v10", "rl_mmd_v1", "rl_mmd_v2", "rl_mmd_v3", "rl_mmd_v4", "rl_mmdopen_v1", "rl_mmdopen_v2", "rl_mmdopen_v3", "rl_mmdopen_v4", "rl_mmdopen_v5", "rl_mmdopen_v6", "rl_mmdopen_v7", "rl_mmdopen_v8", "rl_mmdopen_v9", "rl_mmdopen_v10", "rl_mmdopen_v11", "rl_mmdopen_v12", "rl_mmdopen_v13", "rl_mmdopen_v14", "rl_mmdopen_v15", "rl_mmdhand_v1", "rl_mmdhandv1branch_v1", "rl_mmdhandex_v1", "rl_mmdhandex_v2", "rl_mmdhandexv2branch_v1", "rl_mmdgae_v1", "rl_mmdv3branch_v1", "rl_scratch_v1", "rl_scratch_v2", "rl_scratch5_v1", "rl_scratch5_v2", "rl_scratch5free_v1", "rl_scratch6_v1", "rl_scratch6_v2", "rl_scratch6w_v1", "rl_scratch6w_v2", "rl_scratch7w_v1", "rl_scratch7wb8_v1", "rl_scratch7w_v2", "rl_scratch7w_v3", "rl_scratch8w_v1"] {
             assert!(deduce_users.contains(&name), "{name}");
         }
         assert!(!deduce_users.contains(&"rl_selfplay_v4"));
-        // v9〜v11 は NN の重みを自分のファイルへコピーしているので影響しない
+        // v10 は NN の重みを自分のファイルへコピーしているので影響しない
         assert!(versions_using("opp_move_nn").is_empty());
         for pinned in ["opp_move_nn_v25", "value_nn_v22"] {
-            assert_eq!(
-                versions_using(pinned),
-                vec!["estimator_v12", "estimator_v13", "estimator_v14"],
-                "{pinned}"
-            );
+            assert_eq!(versions_using(pinned), vec!["estimator_v14"], "{pinned}");
         }
         // **共有の生モジュールはもう凍結版から呼ばれない**（固定コピーへ移した）
         for shared in ["value_nn", "opp_move_nn"] {
@@ -596,9 +624,9 @@ mod tests {
     fn 凍結版の挙動指紋は版とenvと共有pinで決まる() {
         use std::collections::BTreeMap;
         let empty = BTreeMap::new();
-        let v13 = behavior_fingerprint("estimator_v13", &empty).expect("v13");
+        let v10 = behavior_fingerprint("estimator_v10", &empty).expect("v10");
         let v14 = behavior_fingerprint("estimator_v14", &empty).expect("v14");
-        assert_ne!(v13, v14, "版が違えば違う（現行 config の指紋は同じ値になる）");
+        assert_ne!(v10, v14, "版が違えば違う（現行 config の指紋は同じ値になる）");
 
         // その版が読む env を変えると動く
         let mut env = BTreeMap::new();
@@ -648,10 +676,8 @@ mod tests {
             let want = if name.starts_with("estimator_") { 2000 } else { 0 };
             assert_eq!(effective_think_budget_ms(name, &empty), Some(want), "{name}");
         }
-        // **v12 / v13 だけが候補専用の名前を読む**（凍結時に持ち込んだ）
-        assert_eq!(effective_think_budget_ms("estimator_v12", &cand), Some(777));
-        assert_eq!(effective_think_budget_ms("estimator_v13", &cand), Some(777));
-        for name in ["estimator_v9", "estimator_v11", "estimator_v14"] {
+        // 残してある版（v10 / v14）は候補専用の名前を読まない（読んでいたのは破棄した v12 / v13 だけ）
+        for name in ["estimator_v10", "estimator_v14"] {
             assert_eq!(
                 effective_think_budget_ms(name, &cand),
                 Some(2000),
@@ -684,7 +710,7 @@ mod tests {
         assert!(v14.contains(&"TSUITATE_THINK_BUDGET_MS".to_string()), "{v14:?}");
         // 共有モジュール経由（定跡）はファイル内には出ない
         assert!(!v14.contains(&"TSUITATE_JOSEKI".to_string()));
-        assert!(env_keys_in_source("estimator_v6").len() < v14.len());
+        assert!(env_keys_in_source("estimator_v10").len() < v14.len());
     }
 
     /// 方策ネットの凍結版 `rl_vN`・`rl_<系列>_vN` は元の重み（`rl_policy:models/<名前>.bin`）と

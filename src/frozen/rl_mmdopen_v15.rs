@@ -2,7 +2,7 @@
 //!
 //! `scripts/freeze_rl.py` が生成した。**編集しない**（改善は `src/rl/` で行う）。
 //! 推論の一式（行動の符号化・観測のテンソル化・手書きの推論）は凍結時点の固定コピーで、
-//! 重みは `models/rl_mmdopen_v15.bin` をバイナリに埋め込む（sha256 `eb98f4d92ab963214d0af0e38f20d2fcb6137cffc5f709384301fd79ca70520c`）。
+//! 重みは `models/rl_mmdopen_v15.bin` （既定は実行時に読む。feature `embed-weights` で埋め込む。sha256 `eb98f4d92ab963214d0af0e38f20d2fcb6137cffc5f709384301fd79ca70520c`）。
 //! 探索なしで1手 約10ms。思考予算・実行時 env は持たない。
 
 #![allow(clippy::all)]
@@ -16,14 +16,16 @@ use crate::observation::ObservationLog;
 use crate::protocol::PlayerView;
 use crate::strategy::Strategy;
 
-/// 埋め込んだ重み
-const WEIGHTS: &[u8] = include_bytes!("../../models/rl_mmdopen_v15.bin");
-/// 埋め込んだ重みの sha256（凍結時点の値。テストで検査する）
+/// 重み（既定は実行時に `models/` から読む。feature `embed-weights` で埋め込む = `frozen::frozen_weights`）
+fn weights() -> std::borrow::Cow<'static, [u8]> {
+    crate::frozen::frozen_weights!("rl_mmdopen_v15.bin", WEIGHTS_SHA256)
+}
+/// 重みの sha256（凍結時点の値。テストで検査する）
 pub const WEIGHTS_SHA256: &str = "eb98f4d92ab963214d0af0e38f20d2fcb6137cffc5f709384301fd79ca70520c";
 
 fn net() -> &'static policy_net::PolicyNet {
     static NET: OnceLock<policy_net::PolicyNet> = OnceLock::new();
-    NET.get_or_init(|| policy_net::PolicyNet::from_bytes(WEIGHTS).expect("凍結版の重みが読めない"))
+    NET.get_or_init(|| policy_net::PolicyNet::from_bytes(&weights()).expect("凍結版の重みが読めない"))
 }
 
 /// mmdopen 系列の凍結版 v15 の戦略（`strategy::make("rl_mmdopen_v15")`）。softmax からサンプリングする
@@ -1415,7 +1417,7 @@ mod tests {
     #[test]
     fn 埋め込んだ重みは凍結時点のもの() {
         use sha2::{Digest, Sha256};
-        let got: String = Sha256::digest(WEIGHTS).iter().map(|b| format!("{b:02x}")).collect();
+        let got: String = Sha256::digest(&weights()).iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(got, WEIGHTS_SHA256);
         assert!(net().forward(&vec![0.0; net().planes() * 81]).0.len() == action::NUM_ACTIONS);
     }

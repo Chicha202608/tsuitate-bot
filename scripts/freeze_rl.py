@@ -15,7 +15,8 @@
 
 凍結版は **推論の一式を固定コピーとして持つ**（estimator の凍結と同じ考え方）:
 - `src/rl/action.rs`（行動の符号化・マスク）・`src/rl/encode.rs`（観測のテンソル化）・
-  `src/rl/policy_net.rs`（手書きの推論）をテストを落として部分モジュールへ入れる。
+  `src/rl/policy_net.rs`（手書きの推論）・`src/rl/home_knight.rs`（エンコーダ v8 の桂の居場所。
+  2026-12-01、rl_scratch8w_v1 から）をテストを落として部分モジュールへ入れる。
   以後 `src/rl/` を改良しても凍結版の挙動は変わらない
 - テンソル化が使う手数・反則の上限（`selfplay::MAX_PLIES` / `MAX_FOULS`）は凍結時点の値で埋め込む
   （上限を変えると入力の正規化が変わるため）
@@ -52,6 +53,7 @@ def body(path: str) -> str:
     src = src.replace("crate::rl::action::", "super::action::")
     src = src.replace("crate::rl::encode::", "super::encode::")
     src = src.replace("crate::rl::policy_net::", "super::policy_net::")
+    src = src.replace("crate::rl::home_knight::", "super::home_knight::")
     return src
 
 
@@ -223,12 +225,14 @@ def main() -> None:
         f"const MAX_FOULS: u32 = {max_fouls};\nconst MAX_PLIES: u32 = {max_plies};",
     )
     policy_net = body("src/rl/policy_net.rs")
+    # エンコーダ v8 の「相手の初期配置の桂の居場所」。encode が呼ぶので一緒に固定コピーにする
+    home_knight = body("src/rl/home_knight.rs")
     # エンコーダ v6 の「締めた相手玉の候補」は共有の `src/deduce_king.rs` を呼ぶ。凍結版がこれを共有のまま使うなら、
     # deduce と同じく pin しておく（変えると v6 のネットのテンソルが変わる）
     if "crate::deduce_king::" in encode and '"src/deduce_king.rs"' not in (ROOT / "src/frozen/mod.rs").read_text():
         sys.exit("エンコーダが src/deduce_king.rs を呼んでいる。先に frozen/mod.rs の SHARED_MODEL_PINS に "
                  "src/deduce_king.rs を足す（src/deduce.rs の項と同じ形）")
-    for name, src in (("action", action), ("encode", encode), ("policy_net", policy_net)):
+    for name, src in (("action", action), ("encode", encode), ("policy_net", policy_net), ("home_knight", home_knight)):
         if "env::var(" in src:
             sys.exit(f"{name} が実行時 env を読んでいる（凍結版は読まない）")
         if "crate::rl::" in src or "crate::selfplay::" in src:
@@ -332,6 +336,10 @@ pub mod action {{
 /// 観測のテンソル化（`src/rl/encode.rs` の凍結時点の固定コピー）
 pub mod encode {{
 {indent(encode)}}}
+
+/// 相手の初期配置の桂の居場所（`src/rl/home_knight.rs` の凍結時点の固定コピー。エンコーダ v8 が呼ぶ）
+pub mod home_knight {{
+{indent(home_knight)}}}
 
 /// 手書きの推論（`src/rl/policy_net.rs` の凍結時点の固定コピー）
 pub mod policy_net {{

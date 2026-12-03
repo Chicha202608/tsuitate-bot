@@ -662,7 +662,7 @@ fn main() {
                                     "think_ms_b": g.think_ms_b,
                                     "moves_a": g.moves_a,
                                     "moves_b": g.moves_b,
-                                    // `open:` で包んだ側が指した定跡のライン（rl_openings.json の添字。
+                                    // `open:` で包んだ側が指した定跡のライン（rl_openings.json の添字、`open:book2u:` は第2版の添字。
                                     // 包んでいない側は null）。ラインごとの勝率
                                     // （scripts/ci/open_lines_summary.py）用で、ペアの検査には使わない
                                     "open_line_a": tsuitate_bot::rl::forced::opening_line_from_name(

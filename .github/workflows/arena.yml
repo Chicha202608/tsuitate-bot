@@ -606,7 +606,8 @@ jobs:
           # 定跡のラインごとの勝率（`open:book:<戦略名>` などで包んだ側がある run だけ。無ければ何も出ない）
           if [ -s all-games.jsonl ]; then
             python3 scripts/ci/open_lines_summary.py --self-test
-            python3 scripts/ci/open_lines_summary.py all-games.jsonl rl_openings.json > open-lines.md
+            # 第2版は先頭が第1版と同じ並びなので、`open:book:` の添字も `open:book2u:` の添字もこれで引ける
+            python3 scripts/ci/open_lines_summary.py all-games.jsonl rl_openings_v2.json > open-lines.md
             cat open-lines.md >> "$GITHUB_STEP_SUMMARY"
           fi
           cat "$GITHUB_STEP_SUMMARY"

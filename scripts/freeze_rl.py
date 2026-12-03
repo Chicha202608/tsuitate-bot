@@ -12,6 +12,9 @@
 接触までそのラインを指す（`open:book:rl_policy:<重み>` と同じ seed なら同じライン・同じ手）。定跡は
 `models/<名前>.openings.json` に固定コピーを置いて埋め込み、強制の仕組み（`src/rl/forced.rs` のブック・予定・包み）も
 固定コピーで持つ（`rl_openings.json` や `forced.rs` を後から変えても凍結版は動かない）。
+`--open-source "<説明>"` は固定コピーの出どころの説明（既定は「凍結時点の `rl_openings.json` の固定コピー」）。
+**全ライン同じ確率で引いて学習したネット**（`--open-weight uniform`）は、固定コピーから `category` と `weight` を
+落として置く（系統の無いラインは1本で1系統なので、「系統ごとに同じ確率」が全ライン同じ確率になる）。
 
 凍結版は **推論の一式を固定コピーとして持つ**（estimator の凍結と同じ考え方）:
 - `src/rl/action.rs`（行動の符号化・マスク）・`src/rl/encode.rs`（観測のテンソル化）・
@@ -85,7 +88,8 @@ def forced_body() -> str:
     """序盤の強制（`src/rl/forced.rs`）のうち、ブック・予定・包みだけの固定コピー。
     本番bot の env・`open:` の戦略名・学習用のブック（`rl_openings.json` の埋め込み）は落とす"""
     src = drop_items(body("src/rl/forced.rs"), [
-        "pub fn bot_book_from_env", "pub fn wrap_for_game", "pub const OPEN_PREFIX", "fn training_book",
+        "pub fn bot_book_from_env", "pub fn wrap_for_game", "pub const OPEN_PREFIX", "fn training_book()",
+        "fn training_book_v2_uniform()",
         "pub fn fixed_opening_from_name", "fn plan_from_name", "pub fn opening_line_from_name",
         "pub fn training_book_lines",
     ])
@@ -101,7 +105,7 @@ def forced_body() -> str:
     return src
 
 
-def with_opening(out: str, ty: str, strat: str, label: str, open_book: str) -> str:
+def with_opening(out: str, ty: str, strat: str, label: str, open_book: str, open_source: str) -> str:
     """序盤の定跡を内蔵した形にする: 方策の型を `<型>Net` に下げ、`<型>` はそれを強制の包みで包む"""
     def rep(a: str, b: str) -> None:
         nonlocal out
@@ -115,12 +119,12 @@ def with_opening(out: str, ty: str, strat: str, label: str, open_book: str) -> s
     rep(f"/// {label} の戦略（`strategy::make(\"{strat}\")`）。softmax からサンプリングする\n",
         f"/// {label} の方策（序盤の強制の中身。softmax からサンプリングする）\n")
     rep("//! 探索なしで1手 約10ms。",
-        f"//! **序盤の定跡を内蔵する**: 毎局 `{open_book}`（凍結時点の `rl_openings.json` の固定コピー、\n"
+        f"//! **序盤の定跡を内蔵する**: 毎局 `{open_book}`（{open_source}、\n"
         f"//! sha256 `{book_sha}`）から系統ごとに同じ確率で1本引き、接触・王手・自分の反則まで\n"
         "//! そのラインを指す（`open:book:rl_policy:<重み>` と同じ seed なら同じライン・同じ手）。序盤を 100% 強制して\n"
         "//! 学習したネットは初期局面から自分で指したことが無いため。強制の仕組みも固定コピー（`forced`）。\n"
         "//! 探索なしで1手 約10ms。")
-    wrapper = f"""/// 埋め込んだ定跡（凍結時点の `rl_openings.json` の固定コピー）
+    wrapper = f"""/// 埋め込んだ定跡（{open_source}）
 const OPENINGS: &str = include_str!("../../{open_book}");
 /// 埋め込んだ定跡の sha256（凍結時点の値。テストで検査する）
 pub const OPENINGS_SHA256: &str = "{book_sha}";
@@ -204,6 +208,11 @@ def main() -> None:
     if "--open-book" in args:
         i = args.index("--open-book")
         open_book = args[i + 1]
+        del args[i:i + 2]
+    open_source = "凍結時点の `rl_openings.json` の固定コピー"
+    if "--open-source" in args:
+        i = args.index("--open-source")
+        open_source = args[i + 1]
         del args[i:i + 2]
     if len(args) != 4:
         sys.exit(__doc__)
@@ -365,7 +374,7 @@ mod tests {{
     }}
 }}"""
     if open_book:
-        out = with_opening(out, ty, strat, label, open_book)
+        out = with_opening(out, ty, strat, label, open_book, open_source)
     print(out)
 
 

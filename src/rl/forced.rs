@@ -312,6 +312,28 @@ fn training_book() -> &'static ForcedBook {
     })
 }
 
+/// 学習用のブックの第2版（`rl_openings_v2.json`）を**全ライン同じ確率**で引くブック
+/// （学習の `train_rnad.py --open-weight uniform` と同じ引き方: 系統もラインの `weight` も見ない。
+/// `weight` が 0 のラインだけ外す）。先頭は `rl_openings.json` と同じ並びなので、添字は第1版と同じラインを指す
+fn training_book_v2_uniform() -> &'static ForcedBook {
+    static B: std::sync::OnceLock<ForcedBook> = std::sync::OnceLock::new();
+    B.get_or_init(|| {
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("../../rl_openings_v2.json")).expect("rl_openings_v2.json は検査済み");
+        let entries = v["lines"].as_array().expect("rl_openings_v2.json は検査済み");
+        let lines: Vec<Vec<String>> = entries
+            .iter()
+            .map(|l| l["moves"].as_array().expect("検査済み").iter().map(|m| m.as_str().expect("検査済み").to_string()).collect())
+            .collect();
+        let weights: Vec<f64> = entries
+            .iter()
+            .map(|l| if l.get("weight").and_then(serde_json::Value::as_f64).unwrap_or(1.0) > 0.0 { 1.0 } else { 0.0 })
+            .collect();
+        ForcedBook::new(&lines, Some(&weights), 1.0, None, ForcedSides::Both)
+            .expect("rl_openings_v2.json は検査済み（学習用の定跡ファイルの第2版の全ラインが通る）")
+    })
+}
+
 /// **定跡を固定した相手**（arena の基準用、2026-11-07）。`open:<ライン>:<戦略名>` は、中の戦略に
 /// `rl_openings.json` のライン <ライン>（0 始まりの添字）を毎局・先後どちらでも指させる
 /// （後手は点対称に読む）。止め方は学習の強制と同じ（`ForcedOpening`。接触・王手・自分の反則で抜ける）。
@@ -329,6 +351,10 @@ fn training_book() -> &'static ForcedBook {
 /// **序盤を強制して学習したネットを測るとき**は候補の側にも付ける（`open:book:rl_policy:...`）。そういうネットは
 /// 初期局面から自分で指したことが無く、強制なしの対局は学習していない範囲を測る。どのラインを指したかは
 /// [`opening_line_from_name`] で局の seed から分かり、arena は 1行=1対局の記録に残す（ラインごとの勝率用）
+///
+/// **`open:book2u:<戦略名>`**（2026-12-02）は、第2版のブック（`rl_openings_v2.json`）から**全ライン同じ確率**で
+/// 1本引く（学習の `--open-book rl_openings_v2.json --open-weight uniform` と同じ引き方）。その設定で学習した
+/// ネットを学習時と同じ序盤の分布で測る用。ラインの添字は第2版のもの（先頭は第1版と同じ）
 pub fn fixed_opening_from_name(name: &str, seed: Option<u64>) -> Option<Box<dyn crate::strategy::Strategy + Send>> {
     use rand::Rng;
     let (plan, inner) = plan_from_name(name, seed.unwrap_or_else(|| rand::rng().random()))?;
@@ -342,15 +368,16 @@ pub fn fixed_opening_from_name(name: &str, seed: Option<u64>) -> Option<Box<dyn 
 /// `open:<ライン>:<戦略名>` / `open:book:<戦略名>` の予定と中の戦略名（`seed` は `book` のラインを引くのに使う）
 fn plan_from_name(name: &str, seed: u64) -> Option<(ForcedPlan, &str)> {
     let (line, inner) = name.strip_prefix(OPEN_PREFIX)?.split_once(':')?;
-    let plan = if line == "book" {
-        book_plan(training_book(), seed)?
-    } else {
-        training_book().fixed_plan(line.parse().ok()?)?
+    let plan = match line {
+        "book" => book_plan(training_book(), seed)?,
+        "book2u" => book_plan(training_book_v2_uniform(), seed)?,
+        _ => training_book().fixed_plan(line.parse().ok()?)?,
     };
     Some((plan, inner))
 }
 
-/// `open:` で包んだ戦略が、seed `seed` の局で指すライン（`rl_openings.json` の 0 始まりの添字）。
+/// `open:` で包んだ戦略が、seed `seed` の局で指すライン（`rl_openings.json` の 0 始まりの添字。
+/// `open:book2u:` は `rl_openings_v2.json` の添字 = 先頭は第1版と同じライン）。
 /// 包んでいない名前・読めない名前は None。[`fixed_opening_from_name`] に同じ seed を渡したときのラインと同じ
 pub fn opening_line_from_name(name: &str, seed: u64) -> Option<u32> {
     plan_from_name(name, seed).map(|(plan, _)| plan.line_id)
@@ -784,6 +811,35 @@ mod tests {
         assert!(firsts.contains(&first_move(None)), "seed なしでも作れる");
         assert_eq!(crate::strategy::make("open:book:heuristic").unwrap().name(), "heuristic");
         assert!(crate::strategy::make("open:book:no_such").is_none());
+    }
+
+    #[test]
+    fn 第2版のブックから均等に引く相手は全ラインを同じ確率で引く() {
+        use crate::referee::Referee;
+        let lines = book_lines("rl_openings_v2.json", include_str!("../../rl_openings_v2.json"));
+        let v1 = training_book_lines();
+        let n = 20_000u64;
+        let mut count = vec![0u32; lines.len()];
+        for seed in 0..n {
+            count[opening_line_from_name("open:book2u:heuristic", seed).expect("必ずラインを引く") as usize] += 1;
+        }
+        // 第1版のライン（先頭 v1 本）の取り分はライン数の比（系統ごとに同じ確率なら 9/10 になる）
+        let head: u32 = count[..v1].iter().sum();
+        let expect = n as f64 * v1 as f64 / lines.len() as f64;
+        assert!((f64::from(head) - expect).abs() < 5.0 * expect.sqrt(), "第1版のライン {head} 局（期待 {expect:.0}）");
+        let mean = n as f64 / lines.len() as f64;
+        assert!(count.iter().all(|&c| c > 0 && f64::from(c) < 3.0 * mean), "偏ったライン: 最大 {:?}", count.iter().max());
+        // 名前から分かるラインを実際に指す
+        for seed in 0..40u64 {
+            let id = opening_line_from_name("open:book2u:heuristic", seed).unwrap() as usize;
+            let referee = Referee::new();
+            let view = referee.view(Color::Sente, [0, 0], 0);
+            let mut s = crate::strategy::make_seeded("open:book2u:heuristic", seed).unwrap();
+            let mv = s.choose(&view, referee.log(Color::Sente), referee.foul_tried(Color::Sente));
+            assert_eq!(mv.as_deref(), Some(quiet_prefix(&lines[id]).unwrap()[0].as_str()), "seed {seed}");
+        }
+        assert_eq!(crate::strategy::make("open:book2u:heuristic").unwrap().name(), "heuristic");
+        assert!(crate::strategy::make("open:book2u:no_such").is_none());
     }
 
     fn book_lines(name: &str, json: &str) -> Vec<Vec<String>> {

@@ -219,6 +219,23 @@ SVG を直して `rsvg-convert -w 512 -h 512 kakurenbot-a.svg -o tmp.png` →
 `cwebp tmp.png -o kakurenbot-a-512.webp` で書き出す。サイトの制約は
 JPEG/PNG/WebP・100kB以下で、表示は円形に切り抜かれる（中心から直径80%の内側に収める）。
 
+2体目の Ninja のアイコンは `assets/ninja-icon/ninja-a-512.webp`（2026-12-04、紺の頭巾に赤い鉢巻の
+ロボットが衝立の上から両目でのぞく）。元は `ninja-a.svg` で、書き出し方は同じ。Kakurenbot と
+兄弟に見えるよう、背景・輪郭線・衝立の色・耳のボルトをそろえてある。
+
+## 稼働中の2体（2026-12-04〜）
+
+| bot | 戦略 | サービス | env | ポート | ログ / セッション |
+| --- | --- | --- | --- | --- | --- |
+| Kakurenbot | 小さいネット（64ch） | `tsuitate-webhook-bot` | `tsuitate-webhook-bot.env` | 8787 | `webhook-logs` / `webhook-sessions` |
+| Ninja | 大きいネット（128ch。設置時は `rl_scratch7w_v4`） | `tsuitate-webhook-bot-ninja` | `tsuitate-webhook-bot-ninja.env` | 8788 | `webhook-ninja-logs` / `webhook-ninja-sessions` |
+
+env とログはどれも `/home/tsuitate/` の下。リポジトリとバイナリは2体で共有するので、更新は
+pull とビルドを1回して、サービスを2つとも再起動する。Caddy は Ninja のパスだけを 8788 へ送る
+`handle` を、既存の `/webhook/*` → 8787 の前に置いてある（下の節の構成）。
+王様のかくれんぼ側の運営bot も同じ2体（`kakuren_bot` / `ninja`）で、そちらは tsuitate の
+`docs/operations.md` の「運営bot」節。
+
 ## 別バージョンのbotを並行稼働させる（例: v10を動かしたままv20を追加）
 
 「1プロセス = 1戦略 = 1エンドポイント」という設計なので、既存の稼働中プロセスに

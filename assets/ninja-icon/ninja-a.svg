@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Ninja A — Over the screen</title>
+  <desc id="desc">A navy hooded ninja robot with a red headband peeks over the top of a warm wooden folding screen, gripping it with both hands. Solid cream background.</desc>
+  <rect width="512" height="512" fill="#FFF3DE"/>
+  <g stroke="#343C39" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Headband tails fly out behind the head. -->
+    <path d="M346 160L414 136 404 170 350 182Z" fill="#D8503F"/>
+    <path d="M346 174L402 194 386 218 348 190Z" fill="#D8503F"/>
+    <!-- Ear bolts keep the robot family look. -->
+    <rect x="140" y="196" width="30" height="52" rx="13" fill="#5E6E9E"/>
+    <rect x="342" y="196" width="30" height="52" rx="13" fill="#5E6E9E"/>
+    <!-- Hooded head. -->
+    <rect x="160" y="128" width="192" height="176" rx="52" fill="#2E3A5C"/>
+    <!-- Headband with a knot on the right. -->
+    <path d="M163 160H349V186H163Z" fill="#D8503F"/>
+    <circle cx="349" cy="173" r="15" fill="#D8503F"/>
+    <!-- Eye slit: the only part of the face the hood leaves open. -->
+    <rect x="184" y="200" width="144" height="58" rx="27" fill="#FFF3DE" stroke="none"/>
+    <ellipse cx="224" cy="232" rx="13" ry="16" fill="#343C39" stroke="none"/>
+    <ellipse cx="288" cy="232" rx="13" ry="16" fill="#343C39" stroke="none"/>
+    <path d="M203 210L240 219M309 210L272 219" fill="none" stroke-width="9"/>
+    <!-- Folding screen across the front; the same two-tone panels as Kakurenbot's. -->
+    <path d="M116 298L256 270V376L116 404Z" fill="#E8B96E"/>
+    <path d="M256 270L396 298V404L256 376Z" fill="#F8D99A"/>
+    <path d="M138 316L196 304M138 378L196 366" fill="none" stroke="#BE894B" stroke-width="9"/>
+    <!-- A shuriken stuck in the right panel; no small lettering. -->
+    <path d="M326 316L335 337 356 346 335 355 326 376 317 355 296 346 317 337Z" fill="#8C96A8" stroke-width="8"/>
+    <circle cx="326" cy="346" r="5" fill="#343C39" stroke="none"/>
+    <!-- Both mittens grip the top edge. -->
+    <rect x="150" y="268" width="50" height="40" rx="19" fill="#2E3A5C"/>
+    <rect x="312" y="268" width="50" height="40" rx="19" fill="#2E3A5C"/>
+  </g>
+</svg>
